@@ -59,7 +59,8 @@ export function useAnonymize() {
   const analyzing = ref(false)
   const analyzeError = ref('')
   const overrides = ref({})
-  let analyzeSeq = 0
+  let revision = 0
+  let importSeq = 0
   let analyzeTimer = null
 
   // -- result -----------------------------------------------------------
@@ -76,7 +77,16 @@ export function useAnonymize() {
   const suggesting = ref(false)
   const suggestProgress = ref('')
   const suggestError = ref('')
-  let suggestCancelled = false
+  // A controller identifies one request, even if a transport ignores abort().
+  const requests = new Map()
+  function begin(kind) {
+    requests.get(kind)?.abort()
+    const controller = new AbortController()
+    requests.set(kind, controller)
+    const version = revision
+    const current = () => version === revision && requests.get(kind) === controller
+    return { signal: controller.signal, current }
+  }
 
   const allCategoryIds = computed(() => categories.value.map((c) => c.id))
   const hasSource = computed(() => Boolean(sourceXml.value.trim()))
@@ -84,7 +94,7 @@ export function useAnonymize() {
   const resultXml = computed(() => result.value?.xml_text || '')
   const status = computed(() => reportStatus(report.value))
   const handoffBlocked = computed(
-    () => !result.value || resultStale.value || isHandoffBlocked(report.value, forceHandoff.value),
+    () => !resultXml.value || applying.value || resultStale.value || isHandoffBlocked(report.value, forceHandoff.value),
   )
   const queue = computed(() => {
     const items = analysis.value?.unclassified || []
@@ -96,7 +106,12 @@ export function useAnonymize() {
   const overrideCount = computed(() => Object.keys(overrides.value).length)
   const llmAvailable = computed(() => llmAliases.value.length > 0)
 
-  const rules = useAnonymizeRules({ onChanged: () => analyzeNow() })
+  const rules = useAnonymizeRules({
+    onChanged() {
+      invalidate()
+      return analyzeNow()
+    },
+  })
 
   const library = useXmlLibrary()
 
@@ -113,6 +128,19 @@ export function useAnonymize() {
 
   function markStale() {
     if (result.value) resultStale.value = true
+    forceHandoff.value = false
+    actionMessage.value = ''
+    applyError.value = ''
+  }
+
+  function invalidate() {
+    revision++
+    clearTimeout(analyzeTimer)
+    for (const controller of requests.values()) controller.abort()
+    requests.clear()
+    analyzing.value = applying.value = suggesting.value = false
+    analyzeError.value = suggestError.value = suggestProgress.value = ''
+    markStale()
   }
 
   // -- source handling --------------------------------------------------
@@ -123,8 +151,10 @@ export function useAnonymize() {
       sourceError.value = 'Документ слишком большой (максимум 8 000 000 символов)'
       return
     }
+    importSeq++
     sourceXml.value = text || ''
-    if (name) sourceName.value = name
+    sourceName.value = name
+    analysis.value = null
     overrides.value = {}
     result.value = null
     resultStale.value = false
@@ -133,42 +163,40 @@ export function useAnonymize() {
     llmSuggestions.value = {}
     applyError.value = ''
     actionMessage.value = ''
-    if (!hasSource.value) {
-      analysis.value = null
-      return
-    }
-    scheduleAnalyze(0)
+    if (hasSource.value) scheduleAnalyze(0)
   }
 
   async function importFile(file) {
+    const id = ++importSeq
+    invalidate()
     sourceError.value = ''
     try {
       const text = await readXmlFileAsText(file)
+      if (id !== importSeq) return
       if (!text.trim()) {
         sourceError.value = 'Файл пуст'
         return
       }
       setSource(text, file.name)
     } catch (err) {
+      if (id !== importSeq) return
       sourceError.value = safeErrorMessage(err) || 'Не удалось прочитать файл'
     }
   }
 
   function onSourceEdited(text) {
     if (text === sourceXml.value) return
+    importSeq++
     sourceXml.value = text || ''
-    markStale()
-    if (!hasSource.value) {
-      analysis.value = null
-      return
-    }
-    scheduleAnalyze()
+    invalidate()
+    llmSuggestions.value = {}
+    analysis.value = null
+    if (hasSource.value) scheduleAnalyze()
   }
 
   function clearAll() {
-    analyzeSeq += 1
-    clearTimeout(analyzeTimer)
-    suggestCancelled = true
+    importSeq++
+    invalidate()
     sourceXml.value = ''
     sourceName.value = ''
     sourceError.value = ''
@@ -185,6 +213,10 @@ export function useAnonymize() {
     suggestError.value = ''
     suggestProgress.value = ''
     seed.value = ''
+    consistency.value = 'document'
+    stripComments.value = true
+    useLlm.value = false
+    setAllCategories(true)
   }
 
   // -- analysis ---------------------------------------------------------
@@ -204,33 +236,31 @@ export function useAnonymize() {
       analysis.value = null
       return
     }
-    const id = ++analyzeSeq
+    const job = begin('analysis')
     analyzing.value = true
     analyzeError.value = ''
     try {
-      const data = await analyzeXml(buildRequestPayload(currentState()))
-      if (id !== analyzeSeq) return
+      const data = await analyzeXml(buildRequestPayload(currentState()), job.signal)
+      if (!job.current()) return
       analysis.value = data
     } catch (err) {
-      if (id !== analyzeSeq) return
+      if (!job.current()) return
       analysis.value = null
       analyzeError.value = safeErrorMessage(err)
     } finally {
-      if (id === analyzeSeq) analyzing.value = false
+      if (job.current()) analyzing.value = false
     }
   }
 
   watch(
-    [overrides, enabledCategories, schemaId, stripComments],
+    [overrides, enabledCategories, schemaId, stripComments, consistency, seed, useLlm, llmAlias],
     () => {
-      if (!hasSource.value) return
-      markStale()
-      scheduleAnalyze()
+      invalidate()
+      if (hasSource.value) scheduleAnalyze()
     },
-    { deep: true },
+    { deep: true, flush: 'sync' },
   )
-
-  watch([consistency, seed, useLlm, llmAlias], () => markStale())
+  watch([schemaId, llmAlias], () => { llmSuggestions.value = {} }, { flush: 'sync' })
 
   // -- decisions --------------------------------------------------------
 
@@ -251,9 +281,10 @@ export function useAnonymize() {
   }
 
   async function remember(item, scope, action, category = null) {
+    const source = importSeq
     const rule = buildRule(item, scope, action, category)
     const ok = await rules.addRules([rule])
-    if (ok) undoDecision(item.key)
+    if (ok && source === importSeq) undoDecision(item.key)
     return ok
   }
 
@@ -262,11 +293,12 @@ export function useAnonymize() {
   }
 
   async function rememberDecisions(entries) {
+    const source = importSeq
     const list = entries.map((entry) =>
       buildRule(entry.item, entry.scope || 'exact', entry.action, entry.category),
     )
     const ok = await rules.addRules(list)
-    if (ok) {
+    if (ok && source === importSeq) {
       const next = { ...overrides.value }
       for (const entry of entries) delete next[entry.item.key]
       overrides.value = next
@@ -303,6 +335,8 @@ export function useAnonymize() {
       applyError.value = 'Укажите seed проекта или выберите другой режим согласованности'
       return
     }
+    const job = begin('apply')
+    markStale()
     applying.value = true
     try {
       const payload = {
@@ -313,16 +347,18 @@ export function useAnonymize() {
       }
       if (consistency.value === 'project') payload.seed = seed.value.trim()
       if (payload.use_llm && llmAlias.value) payload.llm_alias = llmAlias.value
-      result.value = await applyAnonymization(payload)
+      const data = await applyAnonymization(payload, job.signal)
+      if (!job.current()) return false
+      result.value = data
       resultStale.value = false
       forceHandoff.value = false
       showOriginal.value = false
       return true
     } catch (err) {
-      applyError.value = safeErrorMessage(err)
+      if (job.current()) applyError.value = safeErrorMessage(err)
       return false
     } finally {
-      applying.value = false
+      if (job.current()) applying.value = false
     }
   }
 
@@ -332,11 +368,11 @@ export function useAnonymize() {
     const items = queue.value.filter((i) => !llmSuggestions.value[i.key])
     if (!items.length || suggesting.value) return
     suggesting.value = true
-    suggestCancelled = false
+    const job = begin('suggest')
     suggestError.value = ''
     suggestProgress.value = ''
     try {
-      for (let i = 0; i < items.length && !suggestCancelled; i += SUGGEST_PAGE_SIZE) {
+      for (let i = 0; i < items.length && job.current(); i += SUGGEST_PAGE_SIZE) {
         const chunk = items.slice(i, i + SUGGEST_PAGE_SIZE)
         const data = await suggestCategories({
           items: chunk.map((it) => ({
@@ -350,7 +386,8 @@ export function useAnonymize() {
           })),
           include_samples: true,
           llm_alias: llmAlias.value || undefined,
-        })
+        }, job.signal)
+        if (!job.current()) return
         const next = { ...llmSuggestions.value }
         for (const [key, category] of Object.entries(data.suggestions || {})) {
           next[key] = category || 'none'
@@ -359,9 +396,9 @@ export function useAnonymize() {
         if (data.warnings?.length) suggestError.value = data.warnings.join('; ')
       }
     } catch (err) {
-      suggestError.value = safeErrorMessage(err)
+      if (job.current()) suggestError.value = safeErrorMessage(err)
     } finally {
-      suggesting.value = false
+      if (job.current()) suggesting.value = false
     }
   }
 
@@ -369,16 +406,17 @@ export function useAnonymize() {
   async function suggestForSchema() {
     if (!schemaId.value || suggesting.value) return
     suggesting.value = true
-    suggestCancelled = false
+    const job = begin('suggest')
     suggestError.value = ''
     let done = 0
     try {
-      for (let guard = 0; guard < 200 && !suggestCancelled; guard += 1) {
+      for (let guard = 0; guard < 200 && job.current(); guard += 1) {
         const data = await suggestCategories({
           schema_id: schemaId.value,
           limit: SUGGEST_PAGE_SIZE,
           llm_alias: llmAlias.value || undefined,
-        })
+        }, job.signal)
+        if (!job.current()) return
         done += data.processed || 0
         suggestProgress.value = `Классифицировано полей: ${done}` +
           (data.remaining ? `, осталось: ${data.remaining}` : '')
@@ -388,14 +426,17 @@ export function useAnonymize() {
       suggestProgress.value = `Готово. ${suggestProgress.value}`
       await analyzeNow()
     } catch (err) {
-      suggestError.value = safeErrorMessage(err)
+      if (job.current()) suggestError.value = safeErrorMessage(err)
     } finally {
-      suggesting.value = false
+      if (job.current()) suggesting.value = false
     }
   }
 
   function cancelSuggest() {
-    suggestCancelled = true
+    requests.get('suggest')?.abort()
+    requests.delete('suggest')
+    suggesting.value = false
+    suggestProgress.value = ''
   }
 
   function acceptAiSuggestion(item) {
@@ -412,7 +453,7 @@ export function useAnonymize() {
   }
 
   function downloadResult() {
-    if (!resultXml.value) return
+    if (handoffBlocked.value) return
     const blob = new Blob([resultXml.value], { type: 'application/xml' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -424,7 +465,7 @@ export function useAnonymize() {
   }
 
   async function copyResult() {
-    if (!resultXml.value) return
+    if (handoffBlocked.value) return
     try {
       await navigator.clipboard.writeText(resultXml.value)
       flash('Скопировано в буфер обмена')
@@ -434,7 +475,7 @@ export function useAnonymize() {
   }
 
   async function saveResultToLibrary({ name, description = '', folder = '' }) {
-    if (!resultXml.value) return false
+    if (handoffBlocked.value) return false
     try {
       await library.saveCurrentDocument({
         name,
@@ -452,7 +493,7 @@ export function useAnonymize() {
   }
 
   function openInGenerator() {
-    if (!resultXml.value) return
+    if (handoffBlocked.value) return
     handoff.offerToGenerator(resultXml.value)
     router.push('/')
   }
@@ -483,12 +524,7 @@ export function useAnonymize() {
     await Promise.all([loadSettingsData(), rules.load(), library.refreshPersonalDocuments()])
   })
 
-  onBeforeUnmount(() => {
-    clearTimeout(analyzeTimer)
-    suggestCancelled = true
-    sourceXml.value = ''
-    result.value = null
-  })
+  onBeforeUnmount(clearAll)
 
   return reactive({
     // source

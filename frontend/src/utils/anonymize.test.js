@@ -181,6 +181,10 @@ describe('strict mode', () => {
   })
 
   it('reports status, treating leaks as review-worthy', () => {
+    for (const reason of [{ leak_check: { ok: false } }, { unchanged: 1 }, { status: 'needs_review' }]) {
+      expect(isHandoffBlocked(reason, false)).toBe(true)
+      expect(isHandoffBlocked(reason, true)).toBe(false)
+    }
     expect(reportStatus(null).id).toBe('none')
     expect(reportStatus({ unresolved_suspicious: 0, leak_check: { items: [] } }).id).toBe('clean')
     expect(reportStatus({ unresolved_suspicious: 1 }).id).toBe('needs_review')

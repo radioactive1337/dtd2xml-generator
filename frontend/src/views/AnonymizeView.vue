@@ -200,6 +200,10 @@ watch(
   },
 )
 
+watch(() => ctx.result, (value) => {
+  if (!value) view.value = 'source'
+})
+
 async function run() {
   const ok = await ctx.apply()
   if (ok) {

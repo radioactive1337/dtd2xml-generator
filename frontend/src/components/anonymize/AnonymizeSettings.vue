@@ -17,7 +17,7 @@
         <button
           type="button"
           class="btn-secondary btn-sm btn-danger-tint"
-          :disabled="!ctx.hasSource && !ctx.result"
+          :disabled="!ctx.hasSource && !ctx.result && !ctx.suggesting && !ctx.analyzing && !ctx.applying"
           title="Удалить исходный XML, результат и решения из памяти страницы"
           @click="ctx.clearAll()"
         >

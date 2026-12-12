@@ -50,7 +50,7 @@
         <h4>
           Контроль утечек:
           <span :class="report.leak_check.ok ? 'ok-text' : 'warn-text'">
-            {{ report.leak_check.ok ? 'исходные данные в «оставленных» полях не найдены' : `найдено ${report.leak_check.items.length}` }}
+            {{ report.leak_check.ok ? 'совпадений с известными исходными данными не найдено' : `найдено ${report.leak_check.items.length}` }}
           </span>
         </h4>
         <ul v-if="!report.leak_check.ok" class="plain">
@@ -96,12 +96,13 @@
         <li v-for="(w, i) in report.warnings" :key="i">{{ w }}</li>
       </ul>
 
-      <div v-if="blockedByStrict" class="strict">
-        <p>
-          <strong>Выдача заблокирована:</strong> остались подозрительные неклассифицированные поля
-          ({{ report.unresolved_suspicious }}). Скачивание и открытие в Генераторе недоступны, пока вы
-          их не разберёте.
-        </p>
+      <div v-if="ctx.status.id === 'needs_review' && !ctx.resultStale" class="strict">
+        <strong>{{ ctx.forceHandoff ? 'Выдача подтверждена' : 'Выдача заблокирована' }}</strong>
+        <ul class="plain">
+          <li v-if="report.unresolved_suspicious">Подозрительные поля — {{ report.unresolved_suspicious }}</li>
+          <li v-if="!report.leak_check.ok">Найдены исходные данные в результате</li>
+          <li v-if="report.unchanged">Не удалось заменить значений — {{ report.unchanged }}</li>
+        </ul>
         <label class="check">
           <input v-model="ctx.forceHandoff" type="checkbox" />
           <span>Всё равно выдать результат (я понимаю риск)</span>
@@ -124,7 +125,7 @@
             Открыть в Генераторе
           </button>
         </div>
-        <form v-if="saveOpen" class="save" @submit.prevent="submitSave">
+        <form v-if="saveOpen && !ctx.handoffBlocked" class="save" @submit.prevent="submitSave">
           <label for="anon-save-name">Имя документа</label>
           <input id="anon-save-name" v-model="saveName" type="text" required />
           <label for="anon-save-folder">Папка</label>
@@ -148,7 +149,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { CONSISTENCY_MODES } from '../../utils/anonymize'
 
 const props = defineProps({ ctx: { type: Object, required: true } })
@@ -162,9 +163,7 @@ const report = computed(() => props.ctx.report)
 const consistencyLabel = computed(
   () => CONSISTENCY_MODES.find((m) => m.id === report.value?.consistency)?.label || '',
 )
-const blockedByStrict = computed(
-  () => !props.ctx.forceHandoff && (report.value?.unresolved_suspicious || 0) > 0,
-)
+watch([report, () => props.ctx.handoffBlocked], () => { saveOpen.value = false })
 
 function openSave() {
   saveName.value = `${props.ctx.sourceName.replace(/\.xml$/i, '') || report.value?.root_element || 'document'}-anon`

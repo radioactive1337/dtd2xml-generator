@@ -219,13 +219,12 @@ export function buildRequestPayload(state) {
 }
 
 /**
- * Strict mode: while suspicious unclassified fields remain, the result must
- * not be handed out unless the user explicitly overrides the block.
+ * The badge and every handoff action must agree, including with older reports.
  */
 export function isHandoffBlocked(report, force) {
   if (!report) return true
   if (force) return false
-  return (report.unresolved_suspicious || 0) > 0
+  return reportStatus(report).id === 'needs_review'
 }
 
 export function leakCount(report) {
@@ -234,7 +233,8 @@ export function leakCount(report) {
 
 export function reportStatus(report) {
   if (!report) return { id: 'none', label: '', tone: 'muted' }
-  const blocking = (report.unresolved_suspicious || 0) > 0 || leakCount(report) > 0
+  const blocking = report.status === 'needs_review' || report.unresolved_suspicious > 0 ||
+    report.unchanged > 0 || report.leak_check?.ok === false || leakCount(report) > 0
   if (blocking) {
     return { id: 'needs_review', label: 'Требует проверки', tone: 'warning' }
   }

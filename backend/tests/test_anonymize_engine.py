@@ -60,6 +60,62 @@ def _root(result) -> etree._Element:
     return etree.fromstring(result.body_text.encode("utf-8"))
 
 
+@pytest.mark.parametrize("strip", [True, False])
+def test_markup_tails_and_processing_instructions(strip):
+    xml = ('<?xml-stylesheet contact="alice@example.test"?>'
+           '<doc email="alice@example.test"><!--contact-->alice@example.test'
+           '<?note alice@example.test?>alice@example.test</doc>')
+    opts = _opts(strip_comments=strip)
+    rules = _rules(AnonRule(element="doc", attr="#text", action="replace", category="email"))
+    analysis = analyze_document(xml, rules, opts)
+    result = apply_anonymization(xml, rules, opts)
+    assert analysis.stats == result.report["stats"]
+    assert analysis.stats["replace"] == 3
+    assert "alice@example.test" not in result.xml_text
+    assert ("<?note" in result.xml_text) == (not strip)
+    assert ("<?xml-stylesheet" in result.xml_text) == (not strip)
+    assert result.report["leak_check"]["ok"]
+
+
+def test_unclassified_tail_swept_and_joined_text_checked():
+    assert "alice@example.test" not in _apply(
+        '<doc email="alice@example.test"><!--contact-->alice@example.test</doc>'
+    ).xml_text
+    joined = _apply('<doc email="alice@example.test">alice@<!--split-->example.test</doc>')
+    assert not joined.report["leak_check"]["ok"]
+    assert joined.report["status"] == "needs_review"
+
+
+@pytest.mark.parametrize(("decl", "value", "safe"), [
+    ('CDATA "unknown"', "unknown", True),
+    ('CDATA "unknown"', "alice@example.test", False),
+    ('CDATA #FIXED "RUB"', "RUB", True),
+    ('CDATA #FIXED "RUB"', "alice@example.test", False),
+    ('(RUB|USD|EUR) #IMPLIED', "USD", True),
+    ('(RUB|USD|EUR) #IMPLIED', "alice@example.test", False),
+    ('CDATA #IMPLIED', "alice@example.test", False),
+])
+def test_dtd_checks_actual_value(decl, value, safe):
+    from app.core.dtd_parser import DTDParser
+
+    schema = DTDParser().parse_string(f'<!ELEMENT doc EMPTY>\n<!ATTLIST doc info {decl}>')
+    xml = f'<doc info="{value}"/>'
+    result = _apply(xml, schema=schema)
+    assert result.report["stats"]["keep"] == int(safe)
+    assert (_root(result).get("info") == value) == safe
+    forced = _apply(xml, schema=schema, overrides={"doc|info|": Override("replace", "email")})
+    assert _root(forced).get("info") != value
+
+
+def test_leak_or_unchanged_replacement_requires_review():
+    leak = _apply('<doc email="alice@example.test" status="alice@example.test"/>')
+    assert not leak.report["unresolved_suspicious"]
+    assert leak.report["status"] == "needs_review"
+    unchanged = _apply('<doc phone="---"/>')
+    assert unchanged.report["unchanged"] == 1
+    assert unchanged.report["status"] == "needs_review"
+
+
 def test_replaces_classified_values_and_keeps_structure():
     result = _apply()
     root = _root(result)

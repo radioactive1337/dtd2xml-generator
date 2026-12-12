@@ -8,7 +8,7 @@ Pipeline for :func:`apply_anonymization`:
 3. ``replace`` slots receive a deterministic fake of their category;
 4. a *sweep* replaces known originals (and obvious e-mails/phones/SNILS) that
    occur in the remaining unclassified / free-text values and in comments;
-5. a leak check reports originals that still survive in explicitly kept fields.
+5. a leak check reports known originals that survive in the final tree.
 
 Real values never reach logs: only counts and categories are reported.
 """
@@ -59,7 +59,7 @@ _SKIP_ATTR_NAMESPACES = (
     "http://www.w3.org/XML/1998/namespace",
 )
 
-_DECL_RE = re.compile(r"^\s*(<\?xml\b[^>]*\?>)", re.S)
+_DECL_RE = re.compile(r"^\s*(<\?xml\s+[^>]*\?>)", re.S)
 _DOCTYPE_RE = re.compile(r"<!DOCTYPE\s+[^\[>]*(?:\[.*?\]\s*)?>", re.S | re.I)
 
 _MIN_SWEEP_WORD = 4
@@ -206,7 +206,12 @@ def _dtd_attr_is_safe(schema: DTDSchema | None, el: etree._Element, raw_attr: st
     attr_def = elem_def.attributes.get(raw_attr)
     if attr_def is None:
         return False
-    return bool(attr_def.allowed_values) or attr_def.is_declared_default()
+    value = el.get(raw_attr)
+    if attr_def.default_decl.startswith("#FIXED"):
+        return value == attr_def.locked_value()
+    if attr_def.allowed_values:
+        return value in attr_def.allowed_values
+    return value == attr_def.dtd_default_value()
 
 
 def _dtd_attr_doc(schema: DTDSchema | None, el: etree._Element, raw_attr: str) -> str:
@@ -266,8 +271,24 @@ def scan_slots(root: etree._Element, rules: RuleSet, opts: Options) -> list[Slot
         ):
             slot.action = "disabled"
 
+    def scan_tail(el: etree._Element) -> None:
+        parent = el.getparent()
+        if parent is None or not el.tail or not el.tail.strip():
+            return
+        parent_name = prefixed_element_name(parent)
+        name = (parent.get("name") or "").strip() if _is_pair_element(parent) else ""
+        slot = Slot(
+            el=el, kind="tail", attr=TEXT_ATTR, raw_attr=TEXT_ATTR, value=el.tail,
+            element_name=parent_name, name=name,
+            key=_make_key(parent_name, TEXT_ATTR, name), line=el.sourceline,
+            ctx=attribute_sibling_context(parent),
+        )
+        decide(slot)
+        slots.append(slot)
+
     for el in root.iter():
         if not isinstance(el.tag, str):
+            scan_tail(el)
             continue
         element_name = prefixed_element_name(el)
         ctx = attribute_sibling_context(el)
@@ -297,18 +318,7 @@ def scan_slots(root: etree._Element, rules: RuleSet, opts: Options) -> list[Slot
             decide(slot)
             slots.append(slot)
 
-        parent = el.getparent()
-        if parent is not None and el.tail and el.tail.strip():
-            parent_name = prefixed_element_name(parent)
-            parent_ctx = attribute_sibling_context(parent)
-            slot = Slot(
-                el=el, kind="tail", attr=TEXT_ATTR, raw_attr=TEXT_ATTR, value=el.tail,
-                element_name=parent_name, name="",
-                key=_make_key(parent_name, TEXT_ATTR, ""), line=parent.sourceline,
-                ctx=parent_ctx,
-            )
-            decide(slot)
-            slots.append(slot)
+        scan_tail(el)
     return slots
 
 
@@ -357,6 +367,7 @@ class SweepMaps:
         self.digits: dict[str, str] = {}
         self.persons: list[_Person] = []
         self.categories: dict[str, str] = {}  # normalized original -> category
+        self.exact: dict[str, str] = {}
         self._word_re: re.Pattern[str] | None = None
         self._digit_res: list[tuple[re.Pattern[str], str]] = []
         self._initial_res: list[tuple[re.Pattern[str], str]] = []
@@ -379,6 +390,7 @@ class SweepMaps:
         original = original.strip()
         if not original:
             return
+        self.exact.setdefault(original, category)
         gen = self.gen
         if category in DIGIT_CATEGORIES:
             self._add_digits(original, fake, category)
@@ -452,18 +464,22 @@ class SweepMaps:
 
         def _email(m: re.Match[str]) -> str:
             hits["email"] += 1
+            self.exact.setdefault(m.group(0), "email")
             return gen.fake_email(m.group(0))
 
         def _snils(m: re.Match[str]) -> str:
             hits["snils"] += 1
+            self.exact.setdefault(m.group(0), "snils")
             return gen.fake_snils(m.group(0))
 
         def _inn(m: re.Match[str]) -> str:
             hits["inn"] += 1
+            self.exact.setdefault(m.group("n"), "inn")
             return m.group("p") + gen.fake_inn(m.group("n"))
 
         def _phone(m: re.Match[str]) -> str:
             hits["phone"] += 1
+            self.exact.setdefault(m.group(0), "phone")
             return gen.fake_phone(m.group(0))
 
         text = _SCAN_EMAIL.sub(_email, text)
@@ -502,6 +518,8 @@ class SweepMaps:
 
     def find_leak(self, text: str) -> str | None:
         """Return the category of a surviving original in *text*, if any."""
+        if text.strip() in self.exact:
+            return self.exact[text.strip()]
         if self._word_re is not None:
             m = self._word_re.search(text)
             if m:
@@ -590,7 +608,7 @@ def build_findings(slots: list[Slot], limit: int) -> tuple[list[dict[str, Any]],
         findings.append(
             {
                 "key": slot.key,
-                "path": element_dot_path(slot.el),
+                "path": element_dot_path(slot.el.getparent() if slot.kind == "tail" else slot.el),
                 "element": slot.element_name,
                 "attr": slot.attr,
                 "name": slot.name,
@@ -753,28 +771,40 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         ) + len(top_level_comments)
         etree.strip_tags(doc.root, etree.Comment, etree.ProcessingInstruction)
     else:
-        for node in (*doc.root.iter(etree.Comment), *top_level_comments):
+        for node in (*doc.root.iter(etree.Comment, etree.ProcessingInstruction), *top_level_comments):
             if node.text:
                 node.text = maps.sweep(node.text, hits)
 
-    # Leak check: originals that survived in fields we deliberately left alone.
+    # Inspect the final values, including text joined by strip_tags, instead
+    # of the input snapshots held by Slot.value.
     leaks: list[dict[str, Any]] = []
-    for slot in slots:
-        if slot.action not in ("keep", "skip", "disabled"):
-            continue
-        category = maps.find_leak(slot.value)
-        if category is None:
-            continue
-        if len(leaks) < 50:
-            leaks.append(
-                {
-                    "path": element_dot_path(slot.el),
-                    "attr": slot.attr,
-                    "line": slot.line,
-                    "category": category or None,
-                    "action": slot.action,
-                }
-            )
+    text_actions = {s.el: s.action for s in slots if s.kind == "text"}
+    tail_actions = {s.el: s.action for s in slots if s.kind == "tail"}
+
+    def check(el, attr, value, action="review"):
+        if not value or not value.strip() or len(leaks) >= 50:
+            return
+        category = maps.find_leak(value)
+        if category is not None:
+            leaks.append({
+                "path": element_dot_path(el), "attr": attr, "line": el.sourceline,
+                "category": category or None, "action": action,
+            })
+
+    for node in doc.root.iter():
+        if isinstance(node.tag, str):
+            for raw, value in node.attrib.items():
+                slot = by_attr.get((id(node), raw))
+                check(node, slot.attr if slot else raw, value, slot.action if slot else "review")
+            check(node, TEXT_ATTR, node.text, text_actions.get(node, "review"))
+        elif node.tag in (etree.Comment, etree.ProcessingInstruction):
+            check(node.getparent(), "#markup", node.text)
+        if node is not doc.root and node.tail:
+            check(node.getparent(), TEXT_ATTR, node.tail, tail_actions.get(node, "review"))
+    if not opts.strip_comments:
+        for node in top_level_comments:
+            check(doc.root, "#markup", node.text)
+    check(doc.root, "#doctype", doc.doctype)
 
     result_full, result_body = serialize_document(doc, strip_comments=opts.strip_comments)
     queue = build_queue(slots)
@@ -787,7 +817,7 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         )
     if leaks:
         warnings.append(
-            f"Найдено {len(leaks)} значен. в полях «оставить/пропустить», совпадающих с заменёнными данными"
+            f"В результате найдены совпадения с исходными данными: {len(leaks)}"
         )
 
     report = {
@@ -806,7 +836,8 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         "comments_removed": comments_removed,
         "unclassified": [queue_to_dict(i) for i in queue],
         "unresolved_suspicious": sum(1 for i in queue if i.suspicious),
-        "status": "needs_review" if any(i.suspicious for i in queue) else "clean",
+        "unchanged": unchanged,
+        "status": "needs_review" if leaks or unchanged or any(i.suspicious for i in queue) else "clean",
         "leak_check": {"ok": not leaks, "items": leaks},
         "warnings": warnings,
     }

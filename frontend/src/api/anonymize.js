@@ -8,13 +8,13 @@ export async function getAnonymizeCategories() {
   return data.categories || []
 }
 
-export async function analyzeXml(payload) {
-  const { data } = await client.post('/anonymize/analyze', payload)
+export async function analyzeXml(payload, signal) {
+  const { data } = await client.post('/anonymize/analyze', payload, { signal })
   return data
 }
 
-export async function applyAnonymization(payload) {
-  const { data } = await client.post('/anonymize/apply', payload)
+export async function applyAnonymization(payload, signal) {
+  const { data } = await client.post('/anonymize/apply', payload, { signal })
   return data
 }
 
@@ -58,7 +58,7 @@ export async function exportAnonymizeRules(layer = 'user') {
   return data
 }
 
-export async function suggestCategories(payload) {
-  const { data } = await client.post('/anonymize/suggest-categories', payload)
+export async function suggestCategories(payload, signal) {
+  const { data } = await client.post('/anonymize/suggest-categories', payload, { signal })
   return data
 }
