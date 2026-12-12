@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import os
-from typing import Any
+import secrets
 
 from fastapi import Depends, HTTPException, Request
 from starlette.middleware.sessions import SessionMiddleware
@@ -14,6 +15,14 @@ from app.user_context import UserContext, dev_user_context, get_user_context_for
 
 SESSION_USER_ID = "user_id"
 SESSION_DISPLAY_NAME = "display_name"
+
+
+def _admin_stamp(user_id: str, password: str) -> str:
+    # Session cookies are signed but readable. Never put a password or an
+    # unkeyed password hash in them.
+    return hmac.digest(
+        get_session_secret().encode(), f"admin-v1:{user_id}:{password}".encode(), "sha256"
+    ).hex()
 
 
 def install_session_middleware(app) -> None:
@@ -27,7 +36,28 @@ def install_session_middleware(app) -> None:
     )
 
 
-def set_session_user(request: Request, user: UserRecord) -> None:
+def set_session_user(request: Request, user: UserRecord, password: str | None = None) -> None:
+    stamp = None
+    if user.is_admin:
+        expected = os.getenv("ADMIN_PASSWORD", "")
+        if not expected.strip():
+            raise HTTPException(503, detail={
+                "code": "admin_password_not_configured",
+                "message": "Вход администратора отключён. Задайте ADMIN_PASSWORD на сервере.",
+            })
+        if not password:
+            raise HTTPException(401, detail={
+                "code": "admin_password_required", "message": "Введите пароль администратора.",
+            })
+        if not secrets.compare_digest(password.encode(), expected.encode()):
+            raise HTTPException(401, detail={
+                "code": "invalid_admin_password", "message": "Неверный пароль администратора.",
+            })
+        stamp = _admin_stamp(user.id, expected)
+
+    request.session.clear()
+    if stamp:
+        request.session["admin_stamp"] = stamp
     request.session[SESSION_USER_ID] = user.id
     request.session[SESSION_DISPLAY_NAME] = user.display_name
     touch_user(user.id)
@@ -44,18 +74,29 @@ def get_session_user_id(request: Request) -> str | None:
     return str(value)
 
 
+def session_record(request: Request) -> UserRecord | None:
+    user_id = get_session_user_id(request)
+    if not user_id:
+        return None
+    record = get_user_by_id(user_id)
+    if record and record.is_admin:
+        password = os.getenv("ADMIN_PASSWORD", "")
+        if not password.strip() or not secrets.compare_digest(
+            request.session.get("admin_stamp", ""), _admin_stamp(user_id, password)
+        ):
+            record = None
+    if record is None:
+        clear_session(request)
+    return record
+
+
 async def get_current_user(request: Request) -> UserContext:
     if is_auth_disabled():
         return dev_user_context()
 
-    user_id = get_session_user_id(request)
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    record = get_user_by_id(user_id)
+    record = session_record(request)
     if record is None:
-        clear_session(request)
-        raise HTTPException(status_code=401, detail="Session expired")
+        raise HTTPException(status_code=401, detail="Not authenticated")
 
     return get_user_context_for_session(record.id, record.display_name)
 
@@ -73,10 +114,7 @@ async def get_current_admin(request: Request) -> UserContext:
 async def get_optional_user(request: Request) -> UserContext | None:
     if is_auth_disabled():
         return dev_user_context()
-    user_id = get_session_user_id(request)
-    if not user_id:
-        return None
-    record = get_user_by_id(user_id)
+    record = session_record(request)
     if record is None:
         return None
     return get_user_context_for_session(record.id, record.display_name)

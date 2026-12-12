@@ -11,9 +11,22 @@
           v-model="username"
           type="text"
           autocomplete="username"
+          @input="resetPassword"
           placeholder="ivan"
           :disabled="loading"
         />
+        <template v-if="needsPassword">
+          <label for="password">Пароль администратора</label>
+          <input
+            id="password"
+            ref="passwordInput"
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+            :disabled="loading"
+            required
+          />
+        </template>
         <p v-if="error" class="error-msg">{{ error }}</p>
         <button type="submit" class="btn-primary" :disabled="loading || !username.trim()">
           {{ loading ? 'Проверка…' : 'Войти' }}
@@ -50,7 +63,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from '../composables/useAuth'
 
@@ -60,6 +73,15 @@ const { login, loading } = useAuth()
 
 const step = ref('input')
 const username = ref('')
+const password = ref('')
+const passwordInput = ref(null)
+const needsPassword = ref(false)
+
+function resetPassword() {
+  password.value = ''
+  needsPassword.value = false
+  error.value = ''
+}
 const pendingUsername = ref('')
 const suggestions = ref([])
 const error = ref('')
@@ -83,10 +105,18 @@ async function handleSubmit() {
   if (!name) return
 
   try {
-    await login(name, false)
+    await login(name, false, needsPassword.value ? password.value : undefined)
     const redirect = route.query.redirect || '/'
     router.replace(redirect)
   } catch (e) {
+    const code = e.response?.data?.detail?.code
+    if (code === 'admin_password_required' || code === 'invalid_admin_password') {
+      needsPassword.value = true
+      if (code === 'invalid_admin_password') error.value = e.message
+      await nextTick()
+      passwordInput.value?.focus()
+      return
+    }
     if (e.response?.status === 409) {
       pendingUsername.value = name
       const detail = e.response?.data?.detail
@@ -101,6 +131,8 @@ async function handleSubmit() {
       return
     }
     error.value = e.message
+  } finally {
+    password.value = ''
   }
 }
 

@@ -25,10 +25,10 @@ export function useAuth() {
     return authApi.checkUsernameExists(username)
   }
 
-  async function login(username, create = false) {
+  async function login(username, create = false, password) {
     loading.value = true
     try {
-      user.value = await authApi.login(username, create)
+      user.value = await authApi.login(username, create, password)
       checked.value = true
       return user.value
     } finally {

@@ -8,6 +8,7 @@ services:
       - ./data:/app/data
     environment:
       - ALLOW_SELF_REGISTRATION=false
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       # - SESSION_SECURE=1
       # - SESSION_SECRET=replace-with-random-value- openssl rand -hex 32
     extra_hosts:

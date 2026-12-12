@@ -45,7 +45,7 @@ client.interceptors.response.use(
       detail &&
       typeof detail === 'object' &&
       detail.code === PUSH_WARNINGS_REQUIRE_ACK
-    if (!isWarningAck) {
+    if (!isWarningAck && !url?.includes('/auth/login')) {
       console.error(
         `[API] ${method || 'REQUEST'} ${url || ''} failed` +
           (status ? ` (${status})` : '') +

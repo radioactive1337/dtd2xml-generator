@@ -1,10 +1,47 @@
-"""Tests for passwordless authentication."""
+"""Tests for username login and the admin password challenge."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
 from tests.conftest import login_as
+
+
+def test_admin_challenge_and_rotation(auth_client, monkeypatch, caplog):
+    from app.auth.users import get_admin_user
+
+    username = get_admin_user().display_name.upper()
+    url = "/api/auth/login"
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    assert auth_client.post(url, json={"username": username}).status_code == 503
+    login_as(auth_client, "regular")
+    monkeypatch.setenv("ADMIN_PASSWORD", "тестовый-секрет")
+    for password, code in [(None, "admin_password_required"), ("wrong", "invalid_admin_password")]:
+        r = auth_client.post(url, json={"username": username, "password": password})
+        assert r.status_code == 401 and r.json()["detail"]["code"] == code
+        assert auth_client.get("/api/admin/users").status_code == 403
+    bad = auth_client.post(url, json={"password": ["тестовый-секрет"]})
+    assert bad.status_code == 422 and "тестовый-секрет" not in bad.text
+    r = auth_client.post(url, json={"username": username, "password": "тестовый-секрет"})
+    assert r.json()["is_admin"]
+    assert "тестовый-секрет" not in r.text + caplog.text
+    assert auth_client.get("/api/admin/users").status_code == 200
+    monkeypatch.setenv("ADMIN_PASSWORD", "rotated")
+    assert auth_client.get("/api/admin/users").status_code == 401
+    assert auth_client.get("/api/auth/me").status_code == 401
+    login_as(auth_client, username, password="rotated")
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    assert auth_client.get("/api/auth/me").status_code == 401
+
+
+def test_pre_password_admin_session_rejected(auth_enabled):
+    from starlette.requests import Request
+    from app.auth.sessions import session_record
+    from app.auth.users import get_admin_user
+
+    req = Request({"type": "http", "session": {"user_id": get_admin_user().id}})
+    assert session_record(req) is None
+    assert not req.session
 
 
 def test_exists_unknown_user(auth_client: TestClient):

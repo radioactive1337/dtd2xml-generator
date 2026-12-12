@@ -16,7 +16,7 @@ from tests.conftest import login_as
 def _login_admin(client: TestClient) -> dict:
     admin = get_admin_user()
     assert admin is not None
-    return login_as(client, admin.display_name, create=False)
+    return login_as(client, admin.display_name, create=False, password="test-admin-only")
 
 
 def test_admin_created_on_init(auth_client: TestClient):

@@ -66,6 +66,7 @@ def auth_enabled(monkeypatch: pytest.MonkeyPatch):
     from app.auth.sessions import get_current_admin, get_current_user
 
     monkeypatch.delenv("AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-admin-only")
     monkeypatch.setenv("ALLOW_SELF_REGISTRATION", "1")
     app.dependency_overrides.pop(get_current_user, None)
     app.dependency_overrides.pop(get_current_admin, None)
@@ -111,8 +112,10 @@ def test_user_ctx(tmp_path: Path) -> UserContext:
     return ctx
 
 
-def login_as(client: TestClient, username: str, *, create: bool = True) -> dict:
-    response = client.post("/api/auth/login", json={"username": username, "create": create})
+def login_as(client: TestClient, username: str, *, create: bool = True, password=None) -> dict:
+    response = client.post("/api/auth/login", json={
+        "username": username, "create": create, "password": password,
+    })
     assert response.status_code == 200, response.text
     return response.json()
 

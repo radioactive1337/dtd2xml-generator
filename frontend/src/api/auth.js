@@ -12,8 +12,8 @@ export async function searchUsers(query, limit = 8) {
   return data
 }
 
-export async function login(username, create = false) {
-  const { data } = await client.post('/auth/login', { username, create })
+export async function login(username, create = false, password) {
+  const { data } = await client.post('/auth/login', { username, create, password })
   return data
 }
 

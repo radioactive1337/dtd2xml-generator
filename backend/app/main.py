@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -95,6 +96,14 @@ app.include_router(xml_library.router, prefix="/api")
 app.include_router(xml_compare.router, prefix="/api")
 app.include_router(validate.router, prefix="/api")
 app.include_router(anonymize.router, prefix="/api")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # FastAPI validation details may include the entire login payload.
+    if request.url.path == "/api/auth/login":
+        return JSONResponse(status_code=422, content={"detail": "Некорректные данные для входа"})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(Exception)

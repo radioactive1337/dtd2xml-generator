@@ -1,11 +1,11 @@
-"""Authentication API routes (passwordless username login)."""
+"""Username login with a password challenge for administrators."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
-from app.auth.sessions import clear_session, get_current_user, set_session_user
+from app.auth.sessions import clear_session, get_current_user, session_record, set_session_user
 from app.auth.users import (
     create_user,
     get_user_by_norm,
@@ -24,6 +24,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class LoginRequest(BaseModel):
     username: str
     create: bool = False
+    password: SecretStr | None = None
 
 
 class UserResponse(BaseModel):
@@ -109,7 +110,7 @@ async def login(request: Request, body: LoginRequest) -> UserResponse:
         ctx = user_context_from_record(record)
         migrate_legacy_data_to_user(ctx)
 
-    set_session_user(request, record)
+    set_session_user(request, record, body.password.get_secret_value() if body.password else None)
     return UserResponse(
         id=record.id,
         display_name=record.display_name,
@@ -125,14 +126,7 @@ async def logout(request: Request) -> dict[str, str]:
 
 @router.get("/me", response_model=UserResponse)
 async def me(request: Request) -> UserResponse:
-    from app.auth.sessions import get_session_user_id
-
-    user_id = get_session_user_id(request)
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    from app.auth.users import get_user_by_id
-
-    record = get_user_by_id(user_id)
+    record = session_record(request)
     if record is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
     return UserResponse(

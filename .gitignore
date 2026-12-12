@@ -1,4 +1,5 @@
 # Secrets / local runtime config
+.env
 connections.json
 config/connections.json
 config/app.json

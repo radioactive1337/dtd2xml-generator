@@ -4,6 +4,7 @@
 .gitattributes
 
 # Secrets and local data
+.env
 connections.json
 config/connections.json
 dtd_schemas/

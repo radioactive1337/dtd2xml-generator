@@ -25,7 +25,7 @@ def _clear_shared_connections():
 def _login_admin(client: TestClient) -> dict:
     admin = get_admin_user()
     assert admin is not None
-    return login_as(client, admin.display_name, create=False)
+    return login_as(client, admin.display_name, create=False, password="test-admin-only")
 
 
 def _seed_shared_db(alias: str = "SHARED_PG", password: str = "shared-secret") -> None:
