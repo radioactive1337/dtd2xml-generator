@@ -1,9 +1,16 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import * as authApi from '../api/auth'
+import { abortWorkspaceRequests } from '../api/client'
+import { useAnonymizeHandoff } from './useAnonymizeHandoff'
 
 const user = ref(null)
 const checked = ref(false)
 const loading = ref(false)
+
+watch(() => user.value?.id, () => {
+  abortWorkspaceRequests()
+  useAnonymizeHandoff().pending.value = null
+}, { flush: 'sync' })
 
 export function useAuth() {
   const isAuthenticated = computed(() => user.value !== null)

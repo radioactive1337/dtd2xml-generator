@@ -9,10 +9,26 @@ const client = axios.create({
 })
 
 let loginRedirectPending = false
+let workspace = new AbortController()
+
+export function abortWorkspaceRequests() {
+  workspace.abort()
+  workspace = new AbortController()
+}
+
+client.interceptors.request.use((config) => {
+  if (!config.url?.startsWith('/auth/')) {
+    config.signal = config.signal
+      ? AbortSignal.any([workspace.signal, config.signal])
+      : workspace.signal
+  }
+  return config
+}, undefined, { synchronous: true })
 
 client.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const status = error.response?.status
     const url = error.config?.url
     const method = error.config?.method?.toUpperCase()

@@ -247,6 +247,8 @@ export function useGeneratorActions({
   }
 
   function dispose() {
+    generateRequestSeq++
+    cancelFill()
     stopFillProgressTimer()
     if (inlineValidationTimer) clearTimeout(inlineValidationTimer)
   }

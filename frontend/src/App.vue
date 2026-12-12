@@ -95,8 +95,9 @@
     </header>
     <main class="app-main">
       <div class="route-wrapper">
-        <router-view v-slot="{ Component }">
-          <keep-alive include="GeneratorView,AnonymizeView">
+        <router-view v-slot="{ Component, route }">
+          <component v-if="route.meta.public" :is="Component" />
+          <keep-alive v-else-if="user" :key="user.id" include="GeneratorView,AnonymizeView">
             <component :is="Component" />
           </keep-alive>
         </router-view>
@@ -106,13 +107,12 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTheme } from './composables/useTheme'
 import { useAuth } from './composables/useAuth'
 
 const { isDark, toggleTheme } = useTheme()
-const { user, isAdmin, refresh, logout } = useAuth()
+const { user, isAdmin, logout } = useAuth()
 const router = useRouter()
 
 // TODO: paste the real utility/DTD documentation URLs here.
@@ -123,13 +123,12 @@ const UTIL_1_URL = 'https://TODO-paste-util-1-link-here'
 const UTIL_2_URL = 'https://TODO-paste-util-2-link-here'
 const DTD_DOC_URL = 'https://TODO-paste-dtd-doc-link-here'
 
-onMounted(() => {
-  refresh()
-})
-
 async function handleLogout() {
-  await logout()
-  router.push('/login')
+  try {
+    await logout()
+  } finally {
+    await router.replace('/login')
+  }
 }
 </script>
 
