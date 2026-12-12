@@ -102,6 +102,8 @@
           <li v-if="report.unresolved_suspicious">Подозрительные поля — {{ report.unresolved_suspicious }}</li>
           <li v-if="!report.leak_check.ok">Найдены исходные данные в результате</li>
           <li v-if="report.unchanged">Не удалось заменить значений — {{ report.unchanged }}</li>
+          <li v-if="report.unresolved_free_text">Свободный текст требует проверки. Полей — {{ report.unresolved_free_text }}</li>
+          <li v-if="report.llm?.incomplete">ИИ не смог проверить весь свободный текст</li>
         </ul>
         <label class="check">
           <input v-model="ctx.forceHandoff" type="checkbox" />

@@ -298,6 +298,7 @@ import { formatXmlIndentAttributes, registerXmlFormatter } from '../utils/format
 import { escapeXmlText, unescapeXmlText } from '../utils/escapeXml'
 import { clearAttributeValues, openTagPrefix } from '../utils/clearAttributeValues'
 import { readXmlFileAsText } from '../utils/readXmlFile'
+import { xmlDownloadBlob } from '../utils/xmlDownload'
 import { peekXmlRootElement } from '../utils/xmlPaths'
 import { formatPushWarningLabel, parsePushFeedback } from '../utils/gitPushWarnings'
 import { formatWarnings } from '../utils/ruPlural'
@@ -647,7 +648,7 @@ onBeforeUnmount(() => {
 
 function downloadXml() {
   if (!props.modelValue) return
-  const blob = new Blob([props.modelValue], { type: 'application/xml' })
+  const blob = xmlDownloadBlob(props.modelValue)
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

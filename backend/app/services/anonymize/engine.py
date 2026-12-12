@@ -66,6 +66,7 @@ _MIN_SWEEP_WORD = 4
 _MIN_SWEEP_DIGITS = 6
 
 _SCAN_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_NAME_FRAGMENT = re.compile(r"\b[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+){1,2}\b")
 _SCAN_SNILS = re.compile(r"(?<!\d)\d{3}-\d{3}-\d{3}[ -]\d{2}(?!\d)")
 _SCAN_INN = re.compile(r"(?i)(?P<p>инн\D{0,6})(?P<n>\d{12}|\d{10})(?!\d)")
 _SCAN_PHONE = re.compile(
@@ -361,8 +362,9 @@ class _Person:
 class SweepMaps:
     """Known originals -> fakes, used to clean values no rule claimed."""
 
-    def __init__(self, gen: FakeFactory) -> None:
+    def __init__(self, gen: FakeFactory, enabled: frozenset[str] | None = None) -> None:
         self.gen = gen
+        self.enabled = CATEGORY_IDS if enabled is None else enabled
         self.words: dict[str, str] = {}
         self.digits: dict[str, str] = {}
         self.persons: list[_Person] = []
@@ -482,10 +484,14 @@ class SweepMaps:
             self.exact.setdefault(m.group(0), "phone")
             return gen.fake_phone(m.group(0))
 
-        text = _SCAN_EMAIL.sub(_email, text)
-        text = _SCAN_SNILS.sub(_snils, text)
-        text = _SCAN_INN.sub(_inn, text)
-        text = _SCAN_PHONE.sub(_phone, text)
+        if "email" in self.enabled:
+            text = _SCAN_EMAIL.sub(_email, text)
+        if "snils" in self.enabled:
+            text = _SCAN_SNILS.sub(_snils, text)
+        if "inn" in self.enabled:
+            text = _SCAN_INN.sub(_inn, text)
+        if "phone" in self.enabled:
+            text = _SCAN_PHONE.sub(_phone, text)
         return text
 
     def sweep(self, text: str, hits: Counter[str]) -> str:
@@ -721,7 +727,7 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
     original_full, original_body = serialize_document(doc, strip_comments=opts.strip_comments)
     slots = scan_slots(doc.root, rules, opts)
     gen = FakeFactory(opts.key)
-    maps = SweepMaps(gen)
+    maps = SweepMaps(gen, opts.enabled_categories)
     by_attr = {(id(s.el), s.raw_attr): s for s in slots if s.kind == "attr"}
 
     counts: Counter[str] = Counter()
@@ -743,8 +749,14 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         maps.register(slot.category, stripped, fake)
 
     for text, category in opts.extra_entities:
-        if category in CATEGORY_IDS and category != "free_text" and text.strip():
-            maps.register(category, text.strip(), gen.fake(category, text.strip()))
+        if category not in maps.enabled or category == "free_text" or not text.strip():
+            continue
+        # The model's generic "id" type can also describe an INN or SNILS.
+        if category == "format_preserving":
+            detected, _ = guess_category("", text)
+            if detected and detected not in maps.enabled:
+                continue
+        maps.register(category, text.strip(), gen.fake(category, text.strip()))
     maps.compile()
 
     hits: Counter[str] = Counter()
@@ -753,12 +765,19 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         if s.action == "review" or (s.action == "replace" and s.category == "free_text")
     ]
     swept_values = 0
+    unresolved_free_text = 0
     for slot in sweep_targets:
         current = slot.value
         new = maps.sweep(current, hits)
         if new != current:
             _write_slot(slot, new)
             swept_values += 1
+        if slot.category == "free_text":
+            # Replacing a phone or email alone must not clear an untouched name.
+            if new == current:
+                unresolved_free_text += int(is_suspicious(current))
+            elif not set(_NAME_FRAGMENT.findall(current)).isdisjoint(_NAME_FRAGMENT.findall(new)):
+                unresolved_free_text += 1
 
     comments_removed = 0
     top_level_comments = [
@@ -811,6 +830,11 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
     stats = slot_stats(slots)
 
     warnings: list[str] = []
+    if unresolved_free_text:
+        warnings.append(
+            f"Остались подозрительные фрагменты свободного текста. Полей: {unresolved_free_text}. "
+            "Проверьте их вручную."
+        )
     if unchanged:
         warnings.append(
             f"{unchanged} значен. не удалось изменить (формат не распознан для выбранной категории)"
@@ -837,7 +861,12 @@ def apply_anonymization(xml_text: str, rules: RuleSet, opts: Options) -> ApplyRe
         "unclassified": [queue_to_dict(i) for i in queue],
         "unresolved_suspicious": sum(1 for i in queue if i.suspicious),
         "unchanged": unchanged,
-        "status": "needs_review" if leaks or unchanged or any(i.suspicious for i in queue) else "clean",
+        "unresolved_free_text": unresolved_free_text,
+        "status": (
+            "needs_review"
+            if leaks or unchanged or unresolved_free_text or any(i.suspicious for i in queue)
+            else "clean"
+        ),
         "leak_check": {"ok": not leaks, "items": leaks},
         "warnings": warnings,
     }

@@ -280,8 +280,9 @@ async def apply(
 
     if request.use_llm:
         try:
-            alias = resolve_llm_alias(user, request.llm_alias)
             texts = await asyncio.to_thread(collect_free_text, request.xml_text, rules, opts)
+            if texts:
+                alias = resolve_llm_alias(user, request.llm_alias)
         except AnonymizeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
@@ -302,6 +303,10 @@ async def apply(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     report = result.report
+    if warnings:
+        # A local pattern match does not imply the remaining text was checked.
+        llm_info["incomplete"] = True
+        report["status"] = "needs_review"
     report["warnings"] = [*report.get("warnings", []), *warnings]
     report["llm"] = llm_info
     report["consistency"] = request.consistency

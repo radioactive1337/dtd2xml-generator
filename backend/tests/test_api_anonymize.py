@@ -481,6 +481,26 @@ def test_apply_with_llm_replaces_entities_in_free_text(
     assert llm["entities_found"] == 1  # the invented text was dropped
 
 
+def test_free_text_needs_review_when_ai_fails_after_local_replacement(client, monkeypatch):
+    monkeypatch.setattr("app.api.routes.anonymize.resolve_llm_alias", lambda *_: "fake")
+
+    async def broken(*args):
+        raise ValueError("offline")
+
+    monkeypatch.setattr(llm_assist, "_ask", broken)
+    response = client.post("/api/anonymize/apply", json={
+        "xml_text": "<note>Клиент по адресу ул. Первая, 7, alice@example.test</note>",
+        "use_llm": True,
+        "overrides": [{"key": "note|#text|", "action": "replace", "category": "free_text"}],
+    })
+    data = response.json()
+    assert "alice@example.test" not in data["xml_text"]
+    assert data["report"]["llm"]["incomplete"]
+    assert data["report"]["unresolved_free_text"] == 0
+    assert data["report"]["unresolved_suspicious"] == 0
+    assert data["report"]["status"] == "needs_review"
+
+
 def test_apply_continues_when_llm_fails(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("app.api.routes.anonymize.resolve_llm_alias", lambda _u, _a=None: "fake")
 

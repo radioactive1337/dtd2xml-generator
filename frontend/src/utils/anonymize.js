@@ -234,7 +234,8 @@ export function leakCount(report) {
 export function reportStatus(report) {
   if (!report) return { id: 'none', label: '', tone: 'muted' }
   const blocking = report.status === 'needs_review' || report.unresolved_suspicious > 0 ||
-    report.unchanged > 0 || report.leak_check?.ok === false || leakCount(report) > 0
+    report.unchanged > 0 || report.unresolved_free_text > 0 || report.llm?.incomplete ||
+    report.leak_check?.ok === false || leakCount(report) > 0
   if (blocking) {
     return { id: 'needs_review', label: 'Требует проверки', tone: 'warning' }
   }

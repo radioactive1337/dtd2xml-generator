@@ -10,6 +10,7 @@ import {
 } from '../api/anonymize'
 import { pickPrimarySchema, normalizeDtdListResult } from '../utils/dtdSchema'
 import { readXmlFileAsText } from '../utils/readXmlFile'
+import { xmlDownloadBlob } from '../utils/xmlDownload'
 import {
   MAX_XML_CHARS,
   buildRequestPayload,
@@ -454,7 +455,7 @@ export function useAnonymize() {
 
   function downloadResult() {
     if (handoffBlocked.value) return
-    const blob = new Blob([resultXml.value], { type: 'application/xml' })
+    const blob = xmlDownloadBlob(resultXml.value)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

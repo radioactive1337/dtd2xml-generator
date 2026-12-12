@@ -295,6 +295,64 @@ def test_text_nodes_are_classified_by_text_rule():
     assert {i["key"] for i in result.report["unclassified"]} == {"Other|#text|"}
 
 
+@pytest.mark.parametrize(("value", "needs_review"), [
+    ("Клиент Иванов Иван Иванович", True),
+    ("OK", False),
+    ("alice@example.test", False),
+])
+def test_free_text_without_ai(value, needs_review):
+    rules = _rules(_attr_rule("#text", "free_text", element="note"))
+    result = apply_anonymization(f"<note>{value}</note>", rules, _opts())
+    assert result.report["unresolved_free_text"] == int(needs_review)
+    assert result.report["status"] == ("needs_review" if needs_review else "clean")
+    if needs_review:
+        assert result.report["warnings"]
+        assert value not in str(result.report)
+
+
+def test_email_replacement_does_not_clear_an_untouched_name():
+    xml = "<note>Клиент Иванов Иван Иванович, alice@example.test</note>"
+    rules = _rules(_attr_rule("#text", "free_text", element="note"))
+    result = apply_anonymization(xml, rules, _opts())
+    assert "alice@example.test" not in result.xml_text
+    assert result.report["unresolved_free_text"] == 1
+    assert result.report["status"] == "needs_review"
+
+
+@pytest.mark.parametrize(("category", "value"), [
+    ("email", "alice@example.test"),
+    ("phone", "+7 (916) 123-45-67"),
+    ("inn", f"ИНН {INN}"),
+    ("snils", "123-456-789 01"),
+])
+def test_disabled_category_respected_in_sweep_and_markup(category, value):
+    xml = f'<doc note="{value}"><!--{value}--><?note {value}?><note>{value}</note></doc>'
+    rules = _rules(_attr_rule("#text", "free_text", element="note"))
+    enabled = frozenset({"email", "phone", "inn", "snils", "free_text"}) - {category}
+    result = apply_anonymization(xml, rules, _opts(
+        enabled_categories=enabled, strip_comments=False, extra_entities=[(value, category)]
+    ))
+    assert result.xml_text.count(value) == 4
+    assert result.report["sweep"]["replacements"] == 0
+    assert value not in apply_anonymization(xml, rules, _opts(strip_comments=False)).xml_text
+
+
+def test_selected_categories_only_in_mixed_text_and_llm_entities():
+    xml = f'<note>Клиент Иванов Иван, alice@example.test, ИНН {INN}, +7 (916) 123-45-67</note>'
+    rules = _rules(_attr_rule("#text", "free_text", element="note"))
+    opts = _opts(
+        enabled_categories=frozenset({"free_text", "phone", "format_preserving"}),
+        extra_entities=[("Иванов Иван", "person_full"), (INN, "format_preserving")],
+    )
+    result = apply_anonymization(xml, rules, opts)
+    assert "Иванов Иван" in result.xml_text and "alice@example.test" in result.xml_text
+    assert INN in result.xml_text and "916) 123-45-67" not in result.xml_text
+    assert result.report["sweep"]["replacements"] == 1
+    assert result.report["unresolved_free_text"] == 1
+    assert result.report["status"] == "needs_review"
+    assert _apply(xml, enabled_categories=frozenset()).xml_text == xml
+
+
 def test_free_text_category_scans_for_known_values():
     xml = (
         '<Doc><client fio="Петров Пётр Петрович"/>'
@@ -309,6 +367,7 @@ def test_free_text_category_scans_for_known_values():
     assert "Петров" not in result.xml_text
     fio = root.find("client").get("fio")
     assert fio in root.find("note").text
+    assert result.report["status"] == "clean"
 
 
 def test_extra_entities_from_llm_are_replaced_everywhere_in_free_text():

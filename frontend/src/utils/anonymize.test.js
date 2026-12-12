@@ -181,7 +181,10 @@ describe('strict mode', () => {
   })
 
   it('reports status, treating leaks as review-worthy', () => {
-    for (const reason of [{ leak_check: { ok: false } }, { unchanged: 1 }, { status: 'needs_review' }]) {
+    for (const reason of [
+      { leak_check: { ok: false } }, { unchanged: 1 }, { status: 'needs_review' },
+      { unresolved_free_text: 1 }, { llm: { incomplete: true } },
+    ]) {
       expect(isHandoffBlocked(reason, false)).toBe(true)
       expect(isHandoffBlocked(reason, true)).toBe(false)
     }
