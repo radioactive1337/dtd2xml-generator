@@ -1,5 +1,6 @@
 """Tests for XML fill API."""
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -56,6 +57,32 @@ def _mock_llm_alias(monkeypatch: MonkeyPatch) -> None:
         "app.api.routes.fill.resolve_llm_alias",
         lambda user, alias="default": "MOCK",
     )
+
+
+def test_stream_uses_editor_xml_over_another_tab_and_preserves_legacy_cache(client, monkeypatch):
+    schema_id = _upload_fixture(client)
+    _mock_llm_alias(monkeypatch)
+    seen = []
+
+    async def echo(xml, *args, **kwargs):
+        seen.append(etree.fromstring(xml.encode()).get("id"))
+        return xml
+
+    monkeypatch.setattr("app.api.routes.fill.populate_with_llm", echo)
+    doc = '<PayDoc id="{}" kladr="1" active="true"><Header><Title>T</Title></Header>' \
+          '<Body><Record/></Body></PayDoc>'
+    assert client.put("/api/fill/xml-cache", json={
+        "schema_id": schema_id, "xml_text": doc.format("B"),
+    }).status_code == 200
+    for tab in (None, "A", "B"):
+        payload = {"schema_id": schema_id}
+        if tab:
+            payload["xml_text"] = doc.format(tab)
+        response = client.post("/api/fill/stream", json=payload)
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert events[-1]["step"] == "complete"
+        assert etree.fromstring(events[-1]["xml_text"].encode()).get("id") == (tab or "B")
+    assert seen == ["B", "A", "B"]
 
 
 def test_legacy_faker_strategy_rejected(client: TestClient):

@@ -3,116 +3,151 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
-import threading
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any
 
 import asyncpg
 import oracledb
+from lxml import etree
 from pydantic import BaseModel
 
-from app.config import DatabaseConfig, get_db_password, load_connections
+from app.config import DatabaseConfig, load_database_settings
 from app.core.dtd_models import DTDSchema
 from app.core.logging_config import truncate
-from app.services.oracle_client import ensure_oracle_thick_mode, map_oracle_client_error
-from app.services.sql_safety import validate_readonly_select
-from app.user_context import UserContext
-from lxml import etree
-
 from app.core.xml_tree import (
     ProtectedAttrs,
     element_path,
     find_elements_by_dot_path,
     is_fillable_attribute_value,
 )
+from app.services.oracle_client import ensure_oracle_thick_mode, map_oracle_client_error
+from app.services.sql_safety import validate_readonly_select
+from app.user_context import UserContext
 
 logger = logging.getLogger(__name__)
 
 _POOL_MIN_SIZE = 1
 _POOL_MAX_SIZE = 10
 
-_pg_pools: dict[str, asyncpg.Pool] = {}
-_pg_pool_lock = asyncio.Lock()
-_oracle_pools: dict[str, oracledb.ConnectionPool] = {}
-_oracle_pool_lock = threading.Lock()
+
+def _create_oracle_pool(cfg: DatabaseConfig, password: str) -> oracledb.ConnectionPool:
+    ensure_oracle_thick_mode(required=True)
+    if oracledb.is_thin_mode():
+        raise RuntimeError("Oracle thick mode is required but the driver is still in thin mode.")
+    return oracledb.create_pool(
+        user=cfg.user, password=password, dsn=_oracle_dsn(cfg),
+        min=_POOL_MIN_SIZE, max=_POOL_MAX_SIZE, increment=1,
+    )
 
 
-def _pool_key(user: UserContext, alias: str) -> str:
-    return f"{user.user_id}:{alias}"
-
-
-async def _get_pg_pool(
-    pool_key: str,
-    cfg: DatabaseConfig,
-    password: str,
-) -> asyncpg.Pool:
-    pool = _pg_pools.get(pool_key)
-    if pool is not None:
-        return pool
-
-    async with _pg_pool_lock:
-        pool = _pg_pools.get(pool_key)
-        if pool is not None:
-            return pool
-
-        pool = await asyncpg.create_pool(
-            host=cfg.host,
-            port=cfg.port,
-            user=cfg.user,
-            password=password,
-            database=cfg.database,
-            min_size=_POOL_MIN_SIZE,
-            max_size=_POOL_MAX_SIZE,
+async def _create_pool(cfg: DatabaseConfig, password: str):
+    driver = cfg.driver.lower()
+    if driver == "postgresql":
+        return await asyncpg.create_pool(
+            host=cfg.host, port=cfg.port, user=cfg.user, password=password,
+            database=cfg.database, min_size=_POOL_MIN_SIZE, max_size=_POOL_MAX_SIZE,
         )
-        _pg_pools[pool_key] = pool
-        logger.debug("Created PostgreSQL pool [key=%s max_size=%d]", pool_key, _POOL_MAX_SIZE)
-        return pool
+    if driver in {"oracle", "oracledb"}:
+        return await asyncio.to_thread(_create_oracle_pool, cfg, password)
+    raise ValueError(f"Unsupported database driver: {cfg.driver}")
 
 
-def _get_oracle_pool(
-    pool_key: str,
-    cfg: DatabaseConfig,
-    password: str,
-) -> oracledb.ConnectionPool:
-    pool = _oracle_pools.get(pool_key)
-    if pool is not None:
-        return pool
+@dataclass
+class _PoolEntry:
+    config: DatabaseConfig
+    password_digest: bytes = field(repr=False)
+    creation: asyncio.Task = field(repr=False)
+    users: int = 0
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
 
-    with _oracle_pool_lock:
-        pool = _oracle_pools.get(pool_key)
-        if pool is not None:
-            return pool
+    async def close_when_idle(self) -> None:
+        await self.idle.wait()
+        try:
+            pool = await self.creation
+        except Exception:
+            return  # Failed creation has no connections to release.
+        try:
+            if self.config.driver.lower() == "postgresql":
+                await pool.close()
+            else:
+                await asyncio.to_thread(pool.close)
+        except Exception:
+            logger.exception("Could not close database pool [alias=%s]", self.config.alias)
 
-        ensure_oracle_thick_mode(required=True)
-        if oracledb.is_thin_mode():
-            raise RuntimeError(
-                "Oracle thick mode is required but the driver is still in thin mode."
-            )
 
-        pool = oracledb.create_pool(
-            user=cfg.user,
-            password=password,
-            dsn=_oracle_dsn(cfg),
-            min=_POOL_MIN_SIZE,
-            max=_POOL_MAX_SIZE,
-            increment=1,
-        )
-        _oracle_pools[pool_key] = pool
-        logger.debug("Created Oracle pool [key=%s max=%d]", pool_key, _POOL_MAX_SIZE)
-        return pool
+_pools: dict[tuple[str, str], _PoolEntry] = {}
+_pool_lock = asyncio.Lock()
+_closing: set[asyncio.Task] = set()
+
+
+def _retire(key: tuple[str, str]) -> None:
+    # Called under the registry lock. No new borrower can see this entry.
+    entry = _pools.pop(key)
+    task = asyncio.create_task(entry.close_when_idle())
+    _closing.add(task)
+    task.add_done_callback(_closing.discard)
+
+
+async def invalidate_db_alias(alias: str) -> None:
+    async with _pool_lock:
+        for key in list(_pools):
+            if key[1] == alias:
+                _retire(key)
+
+
+@asynccontextmanager
+async def _borrow_pool(user: UserContext, alias: str):
+    key = (user.user_id, alias)
+    async with _pool_lock:
+        settings = load_database_settings(alias)
+        if settings is None:
+            for other in list(_pools):
+                if other[1] == alias:
+                    _retire(other)
+            raise ValueError(f"Database alias '{alias}' not found in connections")
+
+        cfg, password = settings
+        digest = hashlib.sha256(password.encode()).digest()
+        for other, entry in list(_pools.items()):
+            if other[1] == alias and (entry.config != cfg or entry.password_digest != digest):
+                _retire(other)
+        entry = _pools.get(key)
+        if entry is None:
+            # Concurrent requests share initialization without holding the
+            # registry lock during driver I/O.
+            entry = _PoolEntry(cfg, digest, asyncio.create_task(_create_pool(cfg, password)))
+            _pools[key] = entry
+        entry.users += 1
+        entry.idle.clear()
+
+    try:
+        try:
+            pool = await asyncio.shield(entry.creation)
+        except Exception:
+            async with _pool_lock:
+                if _pools.get(key) is entry:
+                    _pools.pop(key)
+            raise
+        yield cfg.driver.lower(), pool
+    except Exception as exc:
+        logger.error("Database operation failed [alias=%s driver=%s error=%s]",
+                     alias, cfg.driver, type(exc).__name__)
+        raise
+    finally:
+        entry.users -= 1
+        if not entry.users:
+            entry.idle.set()
 
 
 async def close_db_pools() -> None:
-    """Close all database connection pools. Called on application shutdown."""
-    for alias, pool in list(_pg_pools.items()):
-        await pool.close()
-        logger.debug("Closed PostgreSQL pool [alias=%s]", alias)
-    _pg_pools.clear()
-
-    for alias, pool in list(_oracle_pools.items()):
-        pool.close()
-        logger.debug("Closed Oracle pool [alias=%s]", alias)
-    _oracle_pools.clear()
+    async with _pool_lock:
+        for key in list(_pools):
+            _retire(key)
+    if _closing:
+        await asyncio.gather(*list(_closing))
 
 
 class SqlMapping(BaseModel):
@@ -197,6 +232,22 @@ def _oracle_query_sync(
         pool.release(conn)
 
 
+async def _oracle_call(func, *args):
+    # Cancelling an asyncio waiter does not stop the Oracle worker thread.
+    # Retain the lease until the worker has released its connection.
+    worker = asyncio.create_task(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await asyncio.gather(worker, return_exceptions=True)
+        raise
+    except oracledb.Error as exc:
+        mapped = map_oracle_client_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
+
+
 class DBService:
     """Execute SQL queries against configured database aliases."""
 
@@ -204,189 +255,35 @@ class DBService:
         self.user = user
 
     async def test_connection(self, alias: str) -> str:
-        """Verify that a configured database alias is reachable."""
-        connections = load_connections(self.user)
-        if alias not in connections.databases:
-            logger.error("Unknown database alias: %s", alias)
-            raise ValueError(f"Database alias '{alias}' not found in connections")
-
-        cfg = connections.databases[alias]
-        password = get_db_password(self.user, alias)
-        driver = cfg.driver.lower()
-        key = _pool_key(self.user, alias)
-
-        try:
+        async with _borrow_pool(self.user, alias) as (driver, pool):
             if driver == "postgresql":
-                await self._test_postgresql(key, cfg, password)
-                return f"Connected ({driver})"
-            if driver in {"oracle", "oracledb"}:
-                await self._test_oracle(key, cfg, password)
-                return f"Connected ({driver})"
-        except Exception:
-            logger.exception(
-                "Database connection test failed [alias=%s driver=%s host=%s:%s db=%s]",
-                alias,
-                driver,
-                cfg.host,
-                cfg.port,
-                cfg.database or cfg.sid,
-            )
-            raise
-
-        logger.error("Unsupported database driver [alias=%s driver=%s]", alias, cfg.driver)
-        raise ValueError(f"Unsupported database driver: {cfg.driver}")
-
-    async def _test_postgresql(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-    ) -> None:
-        pool = await _get_pg_pool(pool_key, cfg, password)
-        async with pool.acquire() as conn:
-            await conn.fetchval("SELECT 1")
-
-    async def _test_oracle(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-    ) -> None:
-        pool = _get_oracle_pool(pool_key, cfg, password)
-        try:
-            await asyncio.to_thread(_oracle_ping_sync, pool)
-        except oracledb.Error as exc:
-            mapped = map_oracle_client_error(exc)
-            if mapped is not None:
-                raise mapped from exc
-            raise
+                async with pool.acquire() as conn:
+                    await conn.fetchval("SELECT 1")
+            else:
+                await _oracle_call(_oracle_ping_sync, pool)
+            return f"Connected ({driver})"
 
     async def run_query(self, alias: str, sql: str) -> list[dict[str, Any]]:
-        connections = load_connections(self.user)
-        if alias not in connections.databases:
-            logger.error("Unknown database alias: %s", alias)
-            raise ValueError(f"Database alias '{alias}' not found in connections")
-
-        cfg = connections.databases[alias]
-        password = get_db_password(self.user, alias)
-        driver = cfg.driver.lower()
-        validated_sql = validate_readonly_select(sql)
-        key = _pool_key(self.user, alias)
-
-        try:
-            if driver == "postgresql":
-                return await self._query_postgresql(key, cfg, password, validated_sql)
-            if driver in {"oracle", "oracledb"}:
-                return await self._query_oracle(key, cfg, password, validated_sql)
-        except Exception:
-            logger.exception(
-                "SQL query failed [alias=%s driver=%s host=%s:%s db=%s query=%s]",
-                alias,
-                driver,
-                cfg.host,
-                cfg.port,
-                cfg.database or cfg.sid,
-                truncate(validated_sql),
-            )
-            raise
-
-        logger.error("Unsupported database driver [alias=%s driver=%s]", alias, cfg.driver)
-        raise ValueError(f"Unsupported database driver: {cfg.driver}")
+        sql = validate_readonly_select(sql)
+        async with _borrow_pool(self.user, alias) as (driver, pool):
+            if driver != "postgresql":
+                return await _oracle_call(_oracle_query_sync, pool, sql)
+            async with pool.acquire() as conn:
+                await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+                row = await conn.fetchrow(sql)
+                if row is None:
+                    return []
+                return [{k.lower(): v for k, v in dict(row).items()}]
 
     async def get_query_columns(self, alias: str, sql: str) -> list[str]:
-        connections = load_connections(self.user)
-        if alias not in connections.databases:
-            logger.error("Unknown database alias: %s", alias)
-            raise ValueError(f"Database alias '{alias}' not found in connections")
-
-        cfg = connections.databases[alias]
-        password = get_db_password(self.user, alias)
-        driver = cfg.driver.lower()
-        validated_sql = validate_readonly_select(sql)
-        key = _pool_key(self.user, alias)
-
-        try:
-            if driver == "postgresql":
-                return await self._query_columns_postgresql(key, cfg, password, validated_sql)
-            if driver in {"oracle", "oracledb"}:
-                return await self._query_columns_oracle(key, cfg, password, validated_sql)
-        except Exception:
-            logger.exception(
-                "SQL column introspection failed [alias=%s driver=%s host=%s:%s query=%s]",
-                alias,
-                driver,
-                cfg.host,
-                cfg.port,
-                truncate(sql),
-            )
-            raise
-
-        logger.error("Unsupported database driver [alias=%s driver=%s]", alias, cfg.driver)
-        raise ValueError(f"Unsupported database driver: {cfg.driver}")
-
-    async def _query_columns_postgresql(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-        sql: str,
-    ) -> list[str]:
-        pool = await _get_pg_pool(pool_key, cfg, password)
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
-            )
-            prepared = await conn.prepare(sql)
-            return [attr.name.lower() for attr in prepared.get_attributes()]
-
-    async def _query_columns_oracle(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-        sql: str,
-    ) -> list[str]:
-        pool = _get_oracle_pool(pool_key, cfg, password)
-        try:
-            return await asyncio.to_thread(_oracle_columns_sync, pool, sql)
-        except oracledb.Error as exc:
-            mapped = map_oracle_client_error(exc)
-            if mapped is not None:
-                raise mapped from exc
-            raise
-
-    async def _query_postgresql(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-        sql: str,
-    ) -> list[dict[str, Any]]:
-        pool = await _get_pg_pool(pool_key, cfg, password)
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
-            )
-            row = await conn.fetchrow(sql)
-            if row is None:
-                return []
-            return [{k.lower(): v for k, v in dict(row).items()}]
-
-    async def _query_oracle(
-        self,
-        pool_key: str,
-        cfg: DatabaseConfig,
-        password: str,
-        sql: str,
-    ) -> list[dict[str, Any]]:
-        pool = _get_oracle_pool(pool_key, cfg, password)
-        try:
-            return await asyncio.to_thread(_oracle_query_sync, pool, sql)
-        except oracledb.Error as exc:
-            mapped = map_oracle_client_error(exc)
-            if mapped is not None:
-                raise mapped from exc
-            raise
+        sql = validate_readonly_select(sql)
+        async with _borrow_pool(self.user, alias) as (driver, pool):
+            if driver != "postgresql":
+                return await _oracle_call(_oracle_columns_sync, pool, sql)
+            async with pool.acquire() as conn:
+                await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+                prepared = await conn.prepare(sql)
+                return [attr.name.lower() for attr in prepared.get_attributes()]
 
     async def populate_xml(
         self,

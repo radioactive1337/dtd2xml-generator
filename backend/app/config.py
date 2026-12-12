@@ -161,6 +161,14 @@ def _shared_connections_path() -> Path:
     return DATA_DIR / "shared_connections.json"
 
 
+def load_database_settings(alias: str) -> tuple[DatabaseConfig, str] | None:
+    """Read one fresh snapshot, including password changes with the same mtime."""
+    entry = _load_json_file(_shared_connections_path()).get("databases", {}).get(alias)
+    if entry is None:
+        return None
+    return DatabaseConfig(alias=alias, **entry), entry.get("password", "")
+
+
 def _load_raw_shared_connections() -> dict[str, Any]:
     path = _shared_connections_path()
     if not path.is_file():

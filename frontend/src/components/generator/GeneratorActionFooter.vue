@@ -1,14 +1,14 @@
 <template>
   <div v-if="showFooter" class="left-sticky-footer">
     <div v-if="activeTab === 'structure'" class="action-stack">
-      <button class="btn-primary action-primary" :disabled="!canGenerate || generating" @click="$emit('generate')">
+      <button class="btn-primary action-primary" :disabled="!canGenerate || generating || filling" @click="$emit('generate')">
         {{ generating ? 'Генерация…' : 'Сгенерировать XML' }}
       </button>
     </div>
     <div v-else-if="activeTab === 'data'" class="action-stack">
       <button
         class="btn-primary action-primary"
-        :disabled="!xmlText || filling || hasMappingBlockers"
+        :disabled="!xmlText.trim() || generating || filling || hasMappingBlockers"
         @click="$emit('fill')"
       >
         {{ filling ? 'Заполнение…' : 'Заполнить данными' }}

@@ -1,7 +1,6 @@
 import { ref, computed, watch, onMounted, onActivated, onBeforeUnmount, nextTick } from 'vue'
 import { listSchemas } from '../../api/dtd'
 import { getConfigAliases } from '../../api/config'
-import { stageFillXml } from '../../api/fill'
 import { pickPrimarySchema, normalizeDtdUploadResult, normalizeDtdListResult } from '../../utils/dtdSchema'
 import { clearAllDatalistState } from '../../utils/datalistInput'
 import { formatElements } from '../../utils/ruPlural'
@@ -77,7 +76,6 @@ export function useGenerator() {
     xml.clearGenerationState()
     await xml.setProgrammaticXml(xmlText, { dirty: true })
     if (schema.schemaId.value) {
-      await stageFillXml(schema.schemaId.value, xmlText)
       await xml.syncFromPastedXml(xmlText)
     }
   }
@@ -329,6 +327,7 @@ export function useGenerator() {
     isHybridStrategy,
     sqlMappings: mapping.sqlMappings,
     xmlText: xml.xmlText,
+    documentRevision: xml.documentRevision,
     xmlDirty: xml.xmlDirty,
     buildInfo: xml.buildInfo,
     validationResult: xml.validationResult,

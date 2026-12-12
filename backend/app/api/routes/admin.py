@@ -37,7 +37,7 @@ from app.api.routes.config import (
     LlmUpdateRequest,
     _validate_alias,
 )
-from app.services.db_service import DBService
+from app.services.db_service import DBService, invalidate_db_alias
 from app.services.llm_service import LLMService
 from app.user_context import UserContext, user_context_from_record
 
@@ -317,6 +317,7 @@ async def admin_create_database_alias(
     entry.pop("alias", None)
     databases[alias] = entry
     _save_raw_shared_connections(raw)
+    await invalidate_db_alias(alias)
 
     cfg = DatabaseConfig(alias=alias, **entry)
     return DatabaseAliasResponse(
@@ -347,9 +348,10 @@ async def admin_update_database_alias(
     updates = body.model_dump(exclude_unset=True)
     if "password" in updates and updates["password"] is None:
         updates.pop("password")
-    current.update({k: v for k, v in updates.items() if v is not None})
+    current.update({k: v for k, v in updates.items() if v is not None or k == "sid"})
     databases[alias] = current
     _save_raw_shared_connections(raw)
+    await invalidate_db_alias(alias)
 
     cfg = DatabaseConfig(alias=alias, **current)
     return DatabaseAliasResponse(
@@ -376,6 +378,7 @@ async def admin_delete_database_alias(
         raise HTTPException(status_code=404, detail=f"Database alias '{alias}' not found")
     del raw["databases"][alias]
     _save_raw_shared_connections(raw)
+    await invalidate_db_alias(alias)
     return {"status": "deleted", "alias": alias}
 
 

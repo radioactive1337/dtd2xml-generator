@@ -24,6 +24,7 @@ export function useGeneratorXml({
   dtdCollapsed,
 }) {
   const xmlText = ref('')
+  const documentRevision = ref(0)
   const xmlDirty = ref(false)
   const liveXmlText = ref('')
   const buildInfo = ref(null)
@@ -77,6 +78,7 @@ export function useGeneratorXml({
   }
 
   async function setProgrammaticXml(text, { dirty = false } = {}) {
+    documentRevision.value++
     ignoreNextXmlWatch = true
     const xml = text || ''
     liveXmlText.value = xml
@@ -88,7 +90,8 @@ export function useGeneratorXml({
   }
 
   function onEditorContentChange(text) {
-    if (ignoreNextXmlWatch || generating.value || filling.value) return
+    if (ignoreNextXmlWatch) return
+    documentRevision.value++
     liveXmlText.value = text || ''
     xmlText.value = text || ''
     xmlDirty.value = true
@@ -139,6 +142,7 @@ export function useGeneratorXml({
   }
 
   async function onDocumentPaste(text) {
+    documentRevision.value++
     // Full-document paste already updated the editor; only sync tree/root.
     validationResult.value = null
     buildInfo.value = null
@@ -270,6 +274,7 @@ export function useGeneratorXml({
 
   return {
     xmlText,
+    documentRevision,
     xmlDirty,
     liveXmlText,
     buildInfo,

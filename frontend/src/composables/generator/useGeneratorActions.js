@@ -1,6 +1,6 @@
 import { ref, computed, watch } from 'vue'
 import { generateXml } from '../../api/generate'
-import { fillXmlStream, stageFillXml } from '../../api/fill'
+import { fillXmlStream } from '../../api/fill'
 import { validateXml } from '../../api/validate'
 import { translateFillStep } from '../../utils/fillProgress'
 
@@ -16,6 +16,7 @@ export function useGeneratorActions({
   isHybridStrategy,
   sqlMappings,
   xmlText,
+  documentRevision,
   xmlDirty,
   buildInfo,
   validationResult,
@@ -41,6 +42,17 @@ export function useGeneratorActions({
   let fillElapsedTimer = null
   let fillAbortController = null
   let inlineValidationTimer = null
+  let disposed = false
+
+  watch([documentRevision, schemaId], () => {
+    cancelFill()
+  }, { flush: 'sync' })
+
+  function documentGuard() {
+    const revision = documentRevision.value
+    const schema = schemaId.value
+    return () => !disposed && revision === documentRevision.value && schema === schemaId.value
+  }
 
   const canGenerate = computed(() => Boolean(schemaId.value && rootElement.value))
   const canValidate = computed(() => Boolean(schemaId.value && xmlText.value))
@@ -75,6 +87,8 @@ export function useGeneratorActions({
   }
 
   async function generate() {
+    if (filling.value) return
+    const current = documentGuard()
     const requestSeq = ++generateRequestSeq
     generating.value = true
     error.value = ''
@@ -88,7 +102,7 @@ export function useGeneratorActions({
         custom_paths: mode.value === 'custom' ? customPaths.value : [],
       }
       const result = await generateXml(config)
-      if (requestSeq !== generateRequestSeq) return
+      if (requestSeq !== generateRequestSeq || !current()) return
       await setProgrammaticXml(result.xml_text)
       buildInfo.value = result
       validationResult.value = null
@@ -113,17 +127,21 @@ export function useGeneratorActions({
 
   async function runValidation() {
     if (!schemaId.value || !xmlText.value) return
+    const current = documentGuard()
 
     validating.value = true
     error.value = ''
     try {
-      validationResult.value = await validateXml(schemaId.value, getEditorXmlText() || xmlText.value)
+      const result = await validateXml(schemaId.value, getEditorXmlText())
+      if (!current()) return
+      validationResult.value = result
       if (validationResult.value?.valid === true) {
         xmlSyncHint.value = ''
       } else if (validationResult.value?.valid === false) {
         focusResultsTab()
       }
     } catch (e) {
+      if (!current()) return
       error.value = e.message
       validationResult.value = null
     } finally {
@@ -137,7 +155,9 @@ export function useGeneratorActions({
       inlineValidationTimer = null
       if (!schemaId.value || !xmlText.value || generating.value || filling.value) return
       try {
-        const result = await validateXml(schemaId.value, getEditorXmlText() || xmlText.value)
+        const current = documentGuard()
+        const result = await validateXml(schemaId.value, getEditorXmlText())
+        if (!current()) return
         validationResult.value = result
         if (result?.valid === true) xmlSyncHint.value = ''
       } catch {
@@ -159,22 +179,25 @@ export function useGeneratorActions({
   })
 
   async function fill() {
+    if (filling.value || generating.value || disposed) return
+    const input = getEditorXmlText()
+    if (!input?.trim()) {
+      error.value = 'Добавьте XML перед заполнением'
+      return
+    }
+    const current = documentGuard()
     filling.value = true
     error.value = ''
     resetFillProgress()
     fillStatusMessage.value = 'Запуск заполнения…'
     startFillProgressTimer()
-    fillAbortController = new AbortController()
-    let filled = false
+    const controller = new AbortController()
+    fillAbortController = controller
+    const active = () => current() && !controller.signal.aborted
     try {
-      if (xmlDirty.value) {
-        fillStatusMessage.value = 'Загрузка XML…'
-        await stageFillXml(schemaId.value, getEditorXmlText() || xmlText.value)
-        xmlDirty.value = false
-      }
-
       const request = {
         schema_id: schemaId.value,
+        xml_text: input,
         strategy: fillStrategy.value,
         preserve_filled: preserveFilled.value,
       }
@@ -197,35 +220,28 @@ export function useGeneratorActions({
       const result = await fillXmlStream(
         request,
         ({ step, message, percent }) => {
+          if (!active()) return
           const translated = translateFillStep(step)
           if (translated) fillStatusMessage.value = translated
           else if (message) fillStatusMessage.value = message
           if (typeof percent === 'number') fillPercent.value = percent
         },
-        { signal: fillAbortController.signal },
+        { signal: controller.signal },
       )
+      if (!active() || getEditorXmlText() !== input) return
+      fillAbortController = null
       await setProgrammaticXml(result.xml_text)
+      if (disposed || schemaId.value !== request.schema_id || xmlText.value !== result.xml_text) return
+      const sameResult = documentGuard()
       xmlDirty.value = false
       fillProvenance.value = result.provenance || {}
       fillWarnings.value = result.warnings || []
-      filled = true
-    } catch (e) {
-      if (e.name === 'AbortError') {
-        fillStatusMessage.value = translateFillStep('cancelled')
-      } else {
-        error.value = e.message
-      }
-    } finally {
-      fillAbortController = null
-      stopFillProgressTimer()
-      filling.value = false
-    }
-    if (filled) {
       if (autoValidateAfterFill.value) {
         await runValidation()
       } else {
         validationResult.value = null
       }
+      if (!sameResult()) return
       addHistoryEntry({
         type: 'fill',
         schema_id: schemaId.value,
@@ -235,6 +251,16 @@ export function useGeneratorActions({
         warnings: buildInfo.value?.warnings || [],
         validation_valid: validationResult.value?.valid ?? null,
       })
+    } catch (e) {
+      if (controller.signal.aborted || e.name === 'AbortError') {
+        fillStatusMessage.value = translateFillStep('cancelled')
+      } else {
+        error.value = e.message
+      }
+    } finally {
+      fillAbortController = null
+      stopFillProgressTimer()
+      filling.value = false
     }
   }
 
@@ -247,6 +273,7 @@ export function useGeneratorActions({
   }
 
   function dispose() {
+    disposed = true
     generateRequestSeq++
     cancelFill()
     stopFillProgressTimer()

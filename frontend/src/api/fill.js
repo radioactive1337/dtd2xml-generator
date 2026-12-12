@@ -7,13 +7,6 @@ export async function fillXml(request) {
   return data
 }
 
-export async function stageFillXml(schemaId, xmlText) {
-  await client.put('/fill/xml-cache', {
-    schema_id: schemaId,
-    xml_text: xmlText,
-  })
-}
-
 export async function suggestFieldMappingsAi({
   schemaId,
   targetElement,
