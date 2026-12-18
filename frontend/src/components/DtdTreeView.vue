@@ -65,15 +65,12 @@ import DtdTreeRow from './dtd-tree/DtdTreeRow.vue'
 import ShareDocumentDialog from './generator/ShareDocumentDialog.vue'
 import { sharePreset } from '../api/presets'
 import { translateApiError } from '../utils/apiErrors'
-import { useDtdTree } from '../composables/useDtdTree'
 
 const props = defineProps({
-  schemaId: { type: String, required: true },
+  tree: { type: Object, required: true },
   rootElement: { type: String, default: '' },
   elementDocs: { type: Object, default: () => ({}) },
 })
-
-const emit = defineEmits(['update:paths', 'update:rootElement'])
 
 const {
   flatNodes,
@@ -88,9 +85,7 @@ const {
   toggleCheck,
   savePreset,
   onLoadPreset,
-  applyXmlElementPaths,
-  revealElement,
-} = useDtdTree(props, emit)
+} = props.tree
 
 const shareDialogOpen = ref(false)
 const sharePresetName = ref('')
@@ -131,7 +126,6 @@ async function handleShareSubmit({ recipientUsername, message }) {
   }
 }
 
-defineExpose({ applyXmlElementPaths, revealElement })
 </script>
 
 <style scoped>

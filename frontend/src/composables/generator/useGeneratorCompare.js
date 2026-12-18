@@ -14,7 +14,7 @@ function buildDtdDocs(uniquePaths, elementDocs) {
   return docs
 }
 
-export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlText, xmlEditorRef, llmAlias, elementDocs }) {
+export function useGeneratorCompare({ schemaId, schemaRevision = schemaId, documentRevision, getEditorXmlText, xmlEditorRef, llmAlias, elementDocs }) {
   const report = ref(null)
   const comparing = ref(false)
   const compareError = ref('')
@@ -28,15 +28,20 @@ export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlTe
 
   let request = 0
   let explanation = 0
-  watch([schemaId, documentRevision], clearReport, { flush: 'sync' })
+  let compareController = null
+  let explainController = null
+  watch([schemaId, schemaRevision, documentRevision], clearReport, { flush: 'sync' })
+  if (llmAlias) watch(llmAlias, () => { explanation++; resetAiState() }, { flush: 'sync' })
 
   function resetAiState() {
+    explainController?.abort()
     aiExplanation.value = ''
     aiError.value = ''
     aiLoading.value = false
   }
 
   function clearReport() {
+    compareController?.abort()
     request++
     explanation++
     comparing.value = false
@@ -57,16 +62,19 @@ export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlTe
     }
 
     comparing.value = true
+    const controller = new AbortController()
+    compareController = controller
     compareError.value = ''
     resetAiState()
     try {
-      const result = await analyzeStructure(xmlText)
+      const result = await analyzeStructure(xmlText, controller.signal)
       if (request === seq) report.value = result
     } catch (e) {
       if (request !== seq) return
       compareError.value = translateApiError(e.message || String(e))
       report.value = null
     } finally {
+      if (compareController === controller) compareController = null
       if (request === seq) comparing.value = false
     }
   }
@@ -75,6 +83,9 @@ export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlTe
     if (!report.value || !hasUniquePaths.value) return
 
     const seq = ++explanation
+    explainController?.abort()
+    const controller = new AbortController()
+    explainController = controller
     aiLoading.value = true
     aiError.value = ''
     aiExplanation.value = ''
@@ -87,11 +98,12 @@ export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlTe
         snippets: report.value.snippets || [],
         dtdDocs: buildDtdDocs(report.value.unique_paths, elementDocs),
         llmAlias: llmAlias?.value || '',
-      })
+      }, controller.signal)
       if (seq === explanation) aiExplanation.value = result.explanation || ''
     } catch (e) {
       if (seq === explanation) aiError.value = translateApiError(e.message || String(e))
     } finally {
+      if (explainController === controller) explainController = null
       if (seq === explanation) aiLoading.value = false
     }
   }

@@ -1,9 +1,9 @@
 import client from './client'
 
-export async function analyzeStructure(xmlText) {
+export async function analyzeStructure(xmlText, signal) {
   const { data } = await client.post('/xml-compare/structure', {
     xml_text: xmlText,
-  })
+  }, { signal })
   return data
 }
 
@@ -15,7 +15,7 @@ export async function explainStructure({
   snippets,
   dtdDocs,
   llmAlias,
-}) {
+}, signal) {
   const payload = {
     root_element: rootElement || '',
     unique_paths: uniquePaths || [],
@@ -27,6 +27,6 @@ export async function explainStructure({
   if (llmAlias) {
     payload.llm_alias = llmAlias
   }
-  const { data } = await client.post('/xml-compare/explain', payload)
+  const { data } = await client.post('/xml-compare/explain', payload, { signal })
   return data
 }

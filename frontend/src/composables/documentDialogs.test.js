@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { allowReplacement, documentDialogs } from './documentDialogs'
+import { allowReplacement, confirmDocumentClose, documentDialogs } from './documentDialogs'
 import { useXmlLibrary } from './useXmlLibrary'
 import * as api from '../api/xmlLibrary'
 
@@ -52,5 +52,55 @@ it('creates copies only after submission and uses PUT on explicit replacement', 
   expect(api.savePersonalDocument).toHaveBeenCalledOnce()
   expect(api.updatePersonalDocument).not.toHaveBeenCalled()
   await write({ name: 'new' }, true)
-  expect(api.updatePersonalDocument).toHaveBeenCalledWith('new', expect.objectContaining({ xml_text: 'text' }))
+  expect(api.updatePersonalDocument).toHaveBeenCalledWith('new', expect.objectContaining({ xml_text: 'text' }), undefined)
+})
+
+function openDocument(id, { dirty = true, filling = false } = {}) {
+  return {
+    id, label: ref(id), documentName: ref(''), documentRevision: ref(1),
+    xmlDirty: ref(dirty), filling: ref(filling), getEditorXmlText: () => '<xml/>',
+  }
+}
+
+it('retains the group when the second selected write fails', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(id => openDocument(id))
+  const save = vi.fn(async doc => {
+    if (doc === b) return false
+    doc.xmlDirty.value = false
+    return true
+  })
+  documentDialogs.value = { open: vi.fn().mockResolvedValue({ selected: ['a', 'b'] }) }
+  expect(await confirmDocumentClose([a, b, c], save, 'Выйти из аккаунта')).toBe(false)
+  expect(save.mock.calls.map(([doc]) => doc.id)).toEqual(['a', 'b'])
+  expect([a, b, c].map(doc => doc.xmlDirty.value)).toEqual([false, true, true])
+})
+
+it('keeps ongoing fills on cancellation and rejects a late result before closing', async () => {
+  const a = openDocument('a', { dirty: false, filling: true })
+  const save = vi.fn()
+  const open = vi.fn().mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+    a.documentRevision.value++
+    return { selected: [] }
+  })
+  documentDialogs.value = { open, notify: vi.fn() }
+  expect(await confirmDocumentClose([a], save, 'Закрыть')).toBe(false)
+  expect(a.filling.value).toBe(true)
+  expect(await confirmDocumentClose([a], save, 'Закрыть')).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('holds the original content version and uses the version shown for explicit replacement', async () => {
+  const record = { name: 'one', content_version: 'old' }
+  api.updatePersonalDocument.mockRejectedValueOnce({
+    response: { status: 409, data: { detail: {
+      code: 'document_version_conflict', name: 'one', content_version: 'current',
+    } } },
+  }).mockResolvedValueOnce({ name: 'one', content_version: 'saved' })
+  documentDialogs.value = {
+    open: vi.fn(options => options.write(options.fields, true, options.versionConflict.content_version)),
+    notify: vi.fn(),
+  }
+  expect(await useXmlLibrary().saveCurrentDocument({ record, xmlText: '<draft/>' })).toMatchObject({ content_version: 'saved' })
+  expect(api.updatePersonalDocument.mock.calls.map(([, body, version]) => [body.xml_text, version]))
+    .toEqual([['<draft/>', 'old'], ['<draft/>', 'current']])
 })

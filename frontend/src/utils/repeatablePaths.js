@@ -71,7 +71,7 @@ function collectFromModel(model, treePath, elementPath, items, seen) {
  * Load all DTD paths with + or * quantifiers under rootElement (BFS via element tree API).
  * @returns {Promise<Array<{ path: string, name: string, quantifier: string, isGroup?: boolean }>>}
  */
-export async function loadRepeatablePaths(schemaId, rootElement) {
+export async function loadRepeatablePaths(schemaId, rootElement, signal) {
   const root = rootElement?.trim()
   if (!schemaId || !root) return []
 
@@ -82,7 +82,7 @@ export async function loadRepeatablePaths(schemaId, rootElement) {
 
   async function loadModel(elementName) {
     if (!cache.has(elementName)) {
-      const data = await getElementTree(schemaId, elementName)
+      const data = signal ? await getElementTree(schemaId, elementName, signal) : await getElementTree(schemaId, elementName)
       cache.set(elementName, data?.content_model ?? null)
     }
     return cache.get(elementName)
@@ -97,7 +97,7 @@ export async function loadRepeatablePaths(schemaId, rootElement) {
   let processed = 0
   let queueIndex = 0
 
-  while (queueIndex < queue.length && processed < MAX_SCAN_NODES) {
+  while (queueIndex < queue.length && processed < MAX_SCAN_NODES && !signal?.aborted) {
     const state = queue[queueIndex++]
     if (expanded.has(state.treePath)) continue
     expanded.add(state.treePath)
@@ -106,6 +106,7 @@ export async function loadRepeatablePaths(schemaId, rootElement) {
     // Keep large schemas from monopolizing the UI thread while this list is built.
     if (processed % 25 === 0) {
       await new Promise((resolve) => setTimeout(resolve, 0))
+      if (signal?.aborted) break
     }
 
     const model = await loadModel(state.refToLoad)

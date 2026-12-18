@@ -1,5 +1,5 @@
-import { ref, watch, onBeforeUnmount, onMounted, nextTick } from 'vue'
-import { getElementTree, clearElementTreeCache } from '../api/dtd'
+import { ref, shallowRef, watch, onScopeDispose, nextTick } from 'vue'
+import { getElementTree } from '../api/dtd'
 import { listPresets, savePreset as apiSavePreset, loadPreset as apiLoadPreset } from '../api/presets'
 import { inferRootFromElementPaths, normalizeElementPathsForTreeSync } from '../utils/xmlPaths'
 import { findPathsToElement } from '../utils/dtdTreeNavigation'
@@ -11,6 +11,7 @@ import {
   findParentNode,
   flattenVisible,
   normalizeContentModelForTree,
+  walkTree,
 } from '../utils/dtdTree/model'
 import {
   syncCheckedFromPaths,
@@ -22,25 +23,26 @@ import {
   inferRootFromPaths,
 } from '../utils/dtdTree/xmlSync'
 
-export function useDtdTree(props, emit) {
+export function useDtdTree(props, emit, presets, initial = {}) {
   const treeRoot = ref(null)
   const flatNodes = ref([])
-  const scrollerRef = ref(null)
+  const scrollerRef = shallowRef(null)
   const highlightedPath = ref(null)
   const checkedPaths = ref(new Set())
   const loading = ref(false)
   const loadingMessage = ref('Загрузка дерева…')
   const presetName = ref('')
   const loadPresetName = ref('')
-  const presets = ref([])
-  const pendingPresetPaths = ref(null)
-  const pendingXmlPaths = ref(null)
+  const pendingPresetPaths = ref(initial.customPaths?.length ? initial.customPaths : null)
+  const pendingXmlPaths = shallowRef(null)
+  const expandedPaths = ref(initial.expandedPaths ?? [])
+  let restoreExpansion = Array.isArray(initial.expandedPaths)
   const applyingPresetRoot = ref(false)
 
   let nextId = createNodeIdFactory()
   let loadSeq = 0
+  let treeRequest = null
   let highlightTimer = null
-  let scrollerResizeObserver = null
 
   function modelOptions() {
     return {
@@ -67,12 +69,14 @@ export function useDtdTree(props, emit) {
     })
   }
 
-  onMounted(() => {
-    const wrap = scrollerRef.value?.$el?.parentElement
+  watch(scrollerRef, (scroller, _, onCleanup) => {
+    const wrap = scroller?.$el?.parentElement
     if (wrap && typeof ResizeObserver !== 'undefined') {
-      scrollerResizeObserver = new ResizeObserver(() => refreshScrollerLayout())
-      scrollerResizeObserver.observe(wrap)
+      const observer = new ResizeObserver(() => refreshScrollerLayout())
+      observer.observe(wrap)
+      onCleanup(() => observer.disconnect())
     }
+    if (scroller) refreshScrollerLayout()
   })
 
   function isStale(seq) {
@@ -80,6 +84,7 @@ export function useDtdTree(props, emit) {
   }
 
   function cancelPendingLoads() {
+    treeRequest?.abort()
     loadSeq += 1
     loading.value = false
   }
@@ -96,26 +101,25 @@ export function useDtdTree(props, emit) {
     }
   }
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
     cancelPendingLoads()
     if (highlightTimer) clearTimeout(highlightTimer)
-    scrollerResizeObserver?.disconnect()
   })
 
   watch(
     () => props.schemaId,
-    async (id, oldId) => {
-      if (oldId) clearElementTreeCache(oldId)
+    (id) => {
       if (!id) return
       loadPresetName.value = ''
-      await refreshPresets()
     },
     { immediate: true },
   )
 
   watch(
-    () => [props.schemaId, props.rootElement],
+    () => [props.schemaId, props.rootElement, props.schemaRevision, props.enabled],
     async (newVal, oldVal) => {
+      treeRequest?.abort()
+      treeRequest = new AbortController()
       const seq = ++loadSeq
       const [, newRoot] = newVal
       const [, oldRoot] = oldVal || []
@@ -126,7 +130,7 @@ export function useDtdTree(props, emit) {
         loadPresetName.value = ''
       }
 
-      if (!props.schemaId || !props.rootElement) {
+      if (!props.schemaId || !props.rootElement || !props.enabled) {
         treeRoot.value = null
         flatNodes.value = []
         clearSearchHighlight()
@@ -139,7 +143,8 @@ export function useDtdTree(props, emit) {
       flatNodes.value = []
       nextId = createNodeIdFactory()
 
-      const preservedPreset = pendingPresetPaths.value
+      const sameRoot = newRoot === oldRoot
+      const preservedPreset = pendingPresetPaths.value ?? (sameRoot ? [...checkedPaths.value] : null)
       const preservedXml = pendingXmlPaths.value
       pendingPresetPaths.value = null
       pendingXmlPaths.value = null
@@ -148,13 +153,20 @@ export function useDtdTree(props, emit) {
       const built = await buildInitialTree(seq)
       if (!built || isStale(seq)) return
 
-      const xmlPaths = preservedXml ?? pendingXmlPaths.value
+      if (restoreExpansion || (sameRoot && expandedPaths.value.length)) {
+        await restoreTreeBranches(seq, preservedPreset || [])
+        if (isStale(seq)) return
+        restoreExpansion = false
+      }
+
+      const imported = pendingXmlPaths.value ?? preservedXml
       pendingXmlPaths.value = null
-      if (xmlPaths) {
-        await applyElementPathsToTree(xmlPaths, seq)
+      if (imported && (!imported.options.current || imported.options.current())) {
+        await applyElementPathsToTree(imported.paths, seq, imported.options)
       } else if (preservedPreset) {
         syncCheckedFromPaths(treeRoot.value, checkedPaths.value)
         refreshFlat()
+        emitPaths()
         endLoad(seq)
       } else {
         refreshFlat()
@@ -175,7 +187,7 @@ export function useDtdTree(props, emit) {
   async function buildInitialTree(seq) {
     beginLoad('Загрузка дерева…')
     try {
-      const data = await getElementTree(props.schemaId, props.rootElement)
+      const data = await fetchElementTree(props.rootElement)
       if (isStale(seq)) return false
       const model = normalizeContentModelForTree(data.content_model)
       treeRoot.value = buildNodeFromModel({
@@ -201,10 +213,42 @@ export function useDtdTree(props, emit) {
     }
   }
 
+  function fetchElementTree(name) {
+    return getElementTree(props.schemaId, name, treeRequest?.signal)
+  }
+
   function refreshFlat() {
     syncCheckedFromPaths(treeRoot.value, checkedPaths.value)
     flatNodes.value = flattenVisible(treeRoot.value)
+    const expanded = []
+    walkTree(treeRoot.value, node => { if (node.expanded) expanded.push(node.path) })
+    if (expanded.join('\0') !== expandedPaths.value.join('\0')) expandedPaths.value = expanded
     refreshScrollerLayout()
+  }
+
+  async function restoreTreeBranches(seq, selected) {
+    const wanted = new Set(expandedPaths.value)
+    const prefixes = new Set()
+    for (const path of [...wanted, ...selected]) {
+      const parts = path.split('.')
+      for (let length = 1; length < parts.length; length++) {
+        prefixes.add(parts.slice(0, length).join('.'))
+      }
+    }
+    const stack = [treeRoot.value]
+    while (stack.length && !isStale(seq)) {
+      const node = stack.pop()
+      node.expanded = wanted.has(node.path)
+      if (node.expanded || prefixes.has(node.path)) {
+        await loadNodeBranch(node, seq).catch(() => false)
+      }
+      stack.push(...node.children)
+    }
+    if (!isStale(seq)) {
+      const existing = new Set()
+      walkTree(treeRoot.value, node => existing.add(node.path))
+      checkedPaths.value = new Set([...checkedPaths.value].filter(path => existing.has(path)))
+    }
   }
 
   function emitPaths() {
@@ -218,7 +262,7 @@ export function useDtdTree(props, emit) {
     const seq = loadSeq
     if (!node._loaded && node._refName) {
       try {
-        const data = await getElementTree(props.schemaId, node._refName)
+        const data = await fetchElementTree(node._refName)
         if (seq !== loadSeq) return
         applyLoadedChildren(node, data.content_model, modelOptions())
         syncCheckedFromPaths(treeRoot.value, checkedPaths.value)
@@ -274,8 +318,8 @@ export function useDtdTree(props, emit) {
     }
   }
 
-  async function applyElementPathsToTree(elementPaths, seq = loadSeq, { quiet = false } = {}) {
-    if (!treeRoot.value || !elementPaths?.length || isStale(seq)) return
+  async function applyElementPathsToTree(elementPaths, seq = loadSeq, { quiet = false, current = () => true } = {}) {
+    if (!treeRoot.value || !elementPaths?.length || isStale(seq) || !current()) return
 
     const syncPaths = normalizeElementPathsForTreeSync(elementPaths)
     const count = syncPaths.length
@@ -287,43 +331,47 @@ export function useDtdTree(props, emit) {
       )
     }
     try {
-      const getTree = (elementName) => getElementTree(props.schemaId, elementName)
+      const schema = props.schemaId
+      const signal = treeRequest?.signal
+      const getTree = name => getElementTree(schema, name, signal)
       const nextChecked = await buildCheckedPathsFromElementPaths({
         elementPaths,
         treeRoot: treeRoot.value,
         getElementTree: getTree,
-        isStale: () => isStale(seq),
+        isStale: () => isStale(seq) || !current(),
         preferPaths: new Set(checkedPaths.value),
         modelOptions: modelOptions(),
       })
-      if (!nextChecked || isStale(seq)) return
+      if (!nextChecked || isStale(seq) || !current()) return
 
       checkedPaths.value = nextChecked
       finalizeCheckedPathsFromXml(checkedPaths.value, treeRoot.value)
       refreshFlat()
       emitPaths()
+    } catch (error) {
+      if (!isStale(seq) && current()) throw error
     } finally {
       if (!quiet) endLoad(seq)
     }
   }
 
-  async function applyXmlElementPaths(elementPaths, { quiet = false } = {}) {
+  async function applyXmlElementPaths(elementPaths, options = {}) {
     if (!props.schemaId || !elementPaths?.length) return
 
     const seq = loadSeq
     const root = inferRootFromElementPaths(elementPaths)
+    const pending = { paths: elementPaths, options }
+    pendingXmlPaths.value = pending
     if (root && root !== props.rootElement) {
-      pendingXmlPaths.value = elementPaths
       applyingPresetRoot.value = true
       emit('update:rootElement', root)
       return
     }
 
-    pendingXmlPaths.value = elementPaths
     if (!treeRoot.value) return
 
-    await applyElementPathsToTree(elementPaths, seq, { quiet })
-    if (!isStale(seq)) pendingXmlPaths.value = null
+    await applyElementPathsToTree(elementPaths, seq, options)
+    if (pendingXmlPaths.value === pending) pendingXmlPaths.value = null
   }
 
   function clearSearchHighlight() {
@@ -354,7 +402,7 @@ export function useDtdTree(props, emit) {
 
   async function loadNodeBranch(node, seq) {
     if (!node?._refName || node._loaded) return true
-    const data = await getElementTree(props.schemaId, node._refName)
+    const data = await fetchElementTree(node._refName)
     if (seq !== loadSeq) return false
     applyLoadedChildren(node, data.content_model, modelOptions())
     return true
@@ -412,11 +460,12 @@ export function useDtdTree(props, emit) {
 
     clearSearchHighlight()
 
-    const path = await findPathsToElement(
-      props.rootElement,
-      target,
-      (elementName) => getElementTree(props.schemaId, elementName),
-    )
+    const seq = loadSeq
+    const schema = props.schemaId
+    const signal = treeRequest?.signal
+    const path = await findPathsToElement(props.rootElement, target, element => getElementTree(schema, element, signal))
+      .catch(() => null)
+    if (isStale(seq)) return { ok: false }
 
     if (!path) {
       return {
@@ -434,6 +483,7 @@ export function useDtdTree(props, emit) {
   }
 
   return {
+    expandedPaths,
     flatNodes,
     scrollerRef,
     highlightedPath,

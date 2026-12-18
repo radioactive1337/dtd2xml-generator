@@ -1,5 +1,6 @@
 import { ref, computed, watch } from 'vue'
 import { usesDbFill } from '../../utils/fillStrategies'
+import { navigationIndex } from '../../utils/keyboard'
 
 const ACTIVE_TAB_KEY = 'xml-gen-left-tab'
 const AUTO_VALIDATE_KEY = 'xml-gen-auto-validate'
@@ -26,14 +27,6 @@ function readBoolPreference(key, defaultValue) {
   }
 }
 
-function writeBoolPreference(key, value) {
-  try {
-    localStorage.setItem(key, String(value))
-  } catch {
-    // ignore storage errors
-  }
-}
-
 function readActiveTab() {
   try {
     const stored = localStorage.getItem(ACTIVE_TAB_KEY)
@@ -53,27 +46,12 @@ export function useGeneratorTabs({
   buildInfo,
   xmlSyncHint,
   fillStrategy,
+  initial = {},
 }) {
-  const activeTab = ref(readActiveTab())
-  const autoValidateAfterFill = ref(readBoolPreference(AUTO_VALIDATE_KEY, true))
-  const preserveFilled = ref(readBoolPreference(PRESERVE_FILLED_KEY, true))
-  let hybridTabSwitched = false
-
-  watch(activeTab, (val) => {
-    try {
-      localStorage.setItem(ACTIVE_TAB_KEY, val)
-    } catch {
-      // ignore storage errors
-    }
-  })
-
-  watch(autoValidateAfterFill, (val) => {
-    writeBoolPreference(AUTO_VALIDATE_KEY, val)
-  })
-
-  watch(preserveFilled, (val) => {
-    writeBoolPreference(PRESERVE_FILLED_KEY, val)
-  })
+  const activeTab = ref(TAB_ORDER.includes(initial.activeTab) ? initial.activeTab : readActiveTab())
+  const autoValidateAfterFill = ref(initial.autoValidateAfterFill ?? readBoolPreference(AUTO_VALIDATE_KEY, true))
+  const preserveFilled = ref(initial.preserveFilled ?? readBoolPreference(PRESERVE_FILLED_KEY, true))
+  let hybridTabSwitched = usesDbFill(fillStrategy.value)
 
   watch(fillStrategy, (val) => {
     if (usesDbFill(val) && !hybridTabSwitched) {
@@ -114,11 +92,7 @@ export function useGeneratorTabs({
   function onTabKeydown(event, tabId) {
     const group = tools.some(t => t.id === tabId) ? tools : leftTabs
     const index = group.findIndex(t => t.id === tabId)
-    const next = {
-      ArrowLeft: (index + group.length - 1) % group.length,
-      ArrowRight: (index + 1) % group.length,
-      Home: 0, End: group.length - 1,
-    }[event.key]
+    const next = navigationIndex(event.key, index, group.length)
     if (next == null) return
     event.preventDefault()
     activeTab.value = group[next].id

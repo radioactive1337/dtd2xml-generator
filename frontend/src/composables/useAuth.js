@@ -2,10 +2,13 @@ import { ref, computed, watch } from 'vue'
 import * as authApi from '../api/auth'
 import { abortWorkspaceRequests } from '../api/client'
 import { useAnonymizeHandoff } from './useAnonymizeHandoff'
+import { logoutGuard, logoutNotice } from './documentDialogs'
+import { clearStoredWorkspace } from './generator/workspaceDrafts'
 
 const user = ref(null)
 const checked = ref(false)
 const loading = ref(false)
+let logoutPending = false
 
 watch(() => user.value?.id, () => {
   abortWorkspaceRequests()
@@ -44,12 +47,24 @@ export function useAuth() {
   }
 
   async function logout() {
-    loading.value = true
+    if (loading.value || logoutPending) return false
+    logoutPending = true
     try {
-      await authApi.logout()
+      if (logoutGuard.value) {
+        if (!await logoutGuard.value()) return false
+      } else if (typeof indexedDB !== 'undefined' && !await clearStoredWorkspace(user.value?.id)) {
+        logoutNotice.value = 'Не удалось удалить локальные черновики при выходе.'
+      }
+      loading.value = true
+      try {
+        await authApi.logout()
+      } finally {
+        user.value = null
+        loading.value = false
+      }
+      return true
     } finally {
-      user.value = null
-      loading.value = false
+      logoutPending = false
     }
   }
 

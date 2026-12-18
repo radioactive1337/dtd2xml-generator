@@ -6,6 +6,7 @@ import { translateFillStep } from '../../utils/fillProgress'
 
 export function useGeneratorActions({
   schemaId,
+  schemaRevision = schemaId,
   rootElement,
   mode,
   repeatCount,
@@ -33,6 +34,7 @@ export function useGeneratorActions({
   getEditorXmlText,
   setProgrammaticXml,
   addHistoryEntry,
+  syncTree = () => {},
 }) {
   const fillStatusMessage = ref('')
   const fillPercent = ref(0)
@@ -41,8 +43,11 @@ export function useGeneratorActions({
   const fillWarnings = ref([])
 
   let generateRequestSeq = 0
+  let generateController = null
+  let validationController = null
   let fillElapsedTimer = null
   let fillAbortController = null
+  let applyingFill = false
   let inlineValidationTimer = null
   const validationFailure = ref('')
   const validationStatus = computed(() => {
@@ -55,8 +60,9 @@ export function useGeneratorActions({
   let validationSeq = 0
   let disposed = false
 
-  watch([documentRevision, schemaId], () => {
-    cancelFill()
+  watch([documentRevision, schemaId, schemaRevision], () => {
+    if (!applyingFill) cancelFill()
+    validationController?.abort()
     resetFillProgress()
     clearTimeout(inlineValidationTimer)
     validationSeq++
@@ -65,6 +71,12 @@ export function useGeneratorActions({
     error.value = ''
   }, { flush: 'sync' })
 
+  watch([schemaId, schemaRevision, rootElement, mode, repeatCount, repeatOverrides, customPaths].filter(Boolean), () => {
+    generateRequestSeq++
+    generateController?.abort()
+    generating.value = false
+  }, { deep: true, flush: 'sync' })
+
   watch(documentRevision, () => {
     if (xmlDirty.value && !filling.value && !validating.value) scheduleInlineValidation()
   })
@@ -72,7 +84,8 @@ export function useGeneratorActions({
   function documentGuard() {
     const revision = documentRevision.value
     const schema = schemaId.value
-    return () => !disposed && revision === documentRevision.value && schema === schemaId.value
+    const schemaVersion = schemaRevision.value
+    return () => !disposed && revision === documentRevision.value && schema === schemaId.value && schemaVersion === schemaRevision.value
   }
 
   const canGenerate = computed(() => Boolean(schemaId.value && elements.value.includes(rootElement.value)))
@@ -108,9 +121,12 @@ export function useGeneratorActions({
   }
 
   async function generate() {
-    if (filling.value || !canGenerate.value) return
+    if (filling.value || disposed || !canGenerate.value) return
     const current = documentGuard()
     const requestSeq = ++generateRequestSeq
+    generateController?.abort()
+    const controller = new AbortController()
+    generateController = controller
     generating.value = true
     error.value = ''
     try {
@@ -122,9 +138,12 @@ export function useGeneratorActions({
         repeat_overrides: repeatOverrides.value,
         custom_paths: mode.value === 'custom' ? customPaths.value : [],
       }
-      const result = await generateXml(config)
+      const result = await generateXml(config, controller.signal)
       if (requestSeq !== generateRequestSeq || !current()) return
-      const applied = setProgrammaticXml(result.xml_text, { origin: 'generated', name: config.root_element })
+      const applied = setProgrammaticXml(result.xml_text, {
+        origin: 'generated', name: documentName.value || config.root_element,
+        record: personalRecord.value, dirty: true,
+      })
       const sameResult = documentGuard()
       await applied
       if (!sameResult() || requestSeq !== generateRequestSeq) return
@@ -142,6 +161,7 @@ export function useGeneratorActions({
     } catch (e) {
       if (current() && requestSeq === generateRequestSeq) error.value = e.message
     } finally {
+      if (generateController === controller) generateController = null
       if (requestSeq === generateRequestSeq) generating.value = false
     }
   }
@@ -152,11 +172,14 @@ export function useGeneratorActions({
     const seq = ++validationSeq
     const sameDocument = documentGuard()
     const current = () => seq === validationSeq && sameDocument()
+    validationController?.abort()
+    const controller = new AbortController()
+    validationController = controller
     validating.value = true
     validationResult.value = null
     validationFailure.value = ''
     try {
-      const result = await validateXml(schemaId.value, getEditorXmlText())
+      const result = await validateXml(schemaId.value, getEditorXmlText(), controller.signal)
       if (!current()) return
       const failure = result.errors?.find(err => err.message?.startsWith('DTD error:'))
       if (failure) {
@@ -168,6 +191,7 @@ export function useGeneratorActions({
     } catch (e) {
       if (current()) validationFailure.value = e.message || 'Проверка недоступна'
     } finally {
+      if (validationController === controller) validationController = null
       if (current()) validating.value = false
     }
   }
@@ -192,7 +216,10 @@ export function useGeneratorActions({
     startFillProgressTimer()
     const controller = new AbortController()
     fillAbortController = controller
-    const active = () => current() && !controller.signal.aborted
+    const active = () => current() && fillAbortController === controller && !controller.signal.aborted
+    const shouldValidate = autoValidateAfterFill.value
+    const inputRoot = rootElement.value
+    const inputBuild = buildInfo.value
     try {
       const request = {
         schema_id: schemaId.value,
@@ -228,50 +255,59 @@ export function useGeneratorActions({
         { signal: controller.signal },
       )
       if (!active() || getEditorXmlText() !== input) return
-      fillAbortController = null
+      applyingFill = true
       const applied = setProgrammaticXml(result.xml_text, {
         origin: 'filled',
-        name: documentName.value || rootElement.value,
+        name: documentName.value || inputRoot,
         record: personalRecord.value,
-        dirty: xmlDirty.value || (!!personalRecord.value && result.xml_text !== input),
+        dirty: xmlDirty.value || result.xml_text !== input,
       })
+      applyingFill = false
       const sameResult = documentGuard()
       await applied
       if (!sameResult()) return
       clearTimeout(inlineValidationTimer)
       fillProvenance.value = result.provenance || {}
       fillWarnings.value = result.warnings || []
-      if (autoValidateAfterFill.value) {
-        await runValidation()
-      } else {
-        validationResult.value = null
-      }
+      fillAbortController = null
+      stopFillProgressTimer()
+      filling.value = false
+      void syncTree()
+      if (shouldValidate) await runValidation()
       if (!sameResult()) return
       addHistoryEntry({
         type: 'fill',
         schema_id: schemaId.value,
-        root_element: rootElement.value,
-        xml_text: xmlText.value,
-        node_count: buildInfo.value?.node_count ?? null,
-        warnings: buildInfo.value?.warnings || [],
+        root_element: inputRoot,
+        xml_text: result.xml_text,
+        node_count: inputBuild?.node_count ?? null,
+        warnings: inputBuild?.warnings || [],
         validation_valid: validationResult.value?.valid ?? null,
       })
     } catch (e) {
-      if (!current()) return
+      if (!active()) return
       if (controller.signal.aborted || e.name === 'AbortError') {
         fillStatusMessage.value = translateFillStep('cancelled')
       } else {
         error.value = e.message
       }
     } finally {
-      fillAbortController = null
-      stopFillProgressTimer()
-      filling.value = false
+      applyingFill = false
+      if (fillAbortController === controller) releaseFill()
     }
   }
 
   function cancelFill() {
-    fillAbortController?.abort()
+    if (!fillAbortController) return
+    fillAbortController.abort()
+    releaseFill()
+    fillStatusMessage.value = translateFillStep('cancelled')
+  }
+
+  function releaseFill() {
+    fillAbortController = null
+    stopFillProgressTimer()
+    filling.value = false
   }
 
   async function validate() {
@@ -281,6 +317,8 @@ export function useGeneratorActions({
   function dispose() {
     disposed = true
     generateRequestSeq++
+    generateController?.abort()
+    validationController?.abort()
     cancelFill()
     stopFillProgressTimer()
     if (inlineValidationTimer) clearTimeout(inlineValidationTimer)

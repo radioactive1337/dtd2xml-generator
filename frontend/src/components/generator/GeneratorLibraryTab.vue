@@ -8,6 +8,7 @@
       :sync-status="syncStatus"
       :syncing="librarySyncing"
       :loading="libraryLoading"
+      :opening-documents="openingDocuments"
       :library-error="libraryError"
       :category-documents="categoryDocuments"
       :loading-category="loadingCategory"
@@ -39,6 +40,7 @@ defineProps({
   syncStatus: { type: Object, default: null },
   librarySyncing: { type: Boolean, default: false },
   libraryLoading: { type: Boolean, default: false },
+  openingDocuments: { type: Number, default: 0 },
   libraryError: { type: String, default: '' },
   categoryDocuments: { type: Object, default: () => ({}) },
   loadingCategory: { type: String, default: null },

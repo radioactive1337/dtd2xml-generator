@@ -1,4 +1,5 @@
-import { ref, computed, watch, onMounted, onActivated, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, isRef, watch, onMounted, onBeforeUnmount } from 'vue'
+import { listPresets } from '../../api/presets'
 import { listSchemas } from '../../api/dtd'
 import { getConfigAliases } from '../../api/config'
 import { pickPrimarySchema, normalizeDtdUploadResult, normalizeDtdListResult } from '../../utils/dtdSchema'
@@ -10,51 +11,27 @@ import { extractPushWarnings } from '../../utils/gitPushWarnings'
 import { useGenerationHistory } from '../useGenerationHistory'
 import { useXmlLibrary } from '../useXmlLibrary'
 import { useAnonymizeHandoff } from '../useAnonymizeHandoff'
-import { allowReplacement, logoutGuard } from '../documentDialogs'
+import { useAuth } from '../useAuth'
+import { allowReplacement, confirmDocumentClose, documentDialogs, logoutGuard, logoutNotice } from '../documentDialogs'
 import { useGeneratorLayout } from './useGeneratorLayout'
-import { useGeneratorTabs, leftTabs } from './useGeneratorTabs'
-import { useGeneratorMapping } from './useGeneratorMapping'
-import { useGeneratorSchema } from './useGeneratorSchema'
-import { useGeneratorXml } from './useGeneratorXml'
-import { useGeneratorActions } from './useGeneratorActions'
-import { useGeneratorCompare } from './useGeneratorCompare'
-import { usesDbFill } from '../../utils/fillStrategies'
+import { leftTabs } from './useGeneratorTabs'
+import { useSharedGeneratorMapping } from './useGeneratorMapping'
+import { useSharedGeneratorSchema } from './useGeneratorSchema'
+import { useGeneratorWorkspace } from './useGeneratorWorkspace'
+import { decodeDocumentDraft, useWorkspaceDrafts } from './workspaceDrafts'
 
-export function useGenerator() {
-  const error = ref('')
-  const fillStrategy = ref('ai')
-  const structureKey = ref(0)
-  const structureTabRef = ref(null)
+export function useGenerator(isActive) {
+  const { user } = useAuth()
+  const ownerId = user.value?.id
+  let disposed = false
+  let exiting = false
+  const currentUser = () => !disposed && !exiting && user.value?.id === ownerId
   const generatorRef = ref(null)
-  const generating = ref(false)
-  const filling = ref(false)
-  const validating = ref(false)
-
-  const isHybridStrategy = computed(() => usesDbFill(fillStrategy.value))
-
   const layout = useGeneratorLayout()
   const { dtdCollapsed } = layout
-  const schema = useGeneratorSchema()
-
-  const mapping = useGeneratorMapping({
-    schemaId: schema.schemaId,
-    elements: schema.elements,
-    error,
-    isHybridStrategy,
-    fillStrategy,
-  })
-
-  const xml = useGeneratorXml({
-    schemaId: schema.schemaId,
-    elements: schema.elements,
-    rootElement: schema.rootElement,
-    mode: schema.mode,
-    dtdElementPaths: schema.dtdElementPaths,
-    structureTabRef,
-    generating,
-    filling,
-    dtdCollapsed,
-  })
+  const sharedSchema = useSharedGeneratorSchema()
+  const connections = useSharedGeneratorMapping()
+  const treePresets = ref([])
 
   const {
     history: generationHistory,
@@ -64,27 +41,79 @@ export function useGenerator() {
     maxEntries: historyMaxEntries,
   } = useGenerationHistory()
 
-  const tabs = useGeneratorTabs({
-    hasMappingBlockers: mapping.hasMappingBlockers,
-    hasLlmBlocker: mapping.hasLlmBlocker,
-    isHybridStrategy,
-    sqlMappings: mapping.sqlMappings,
-    validationResult: xml.validationResult,
-    buildInfo: xml.buildInfo,
-    xmlSyncHint: xml.xmlSyncHint,
-    fillStrategy,
-  })
-
-  async function onLoadLibraryDocument(xmlText, origin = 'anonymized', doc = {}) {
-    if (!await canReplace('Заменить текущий XML')) return
-    xml.clearGenerationState()
-    await xml.setProgrammaticXml(xmlText, {
-      origin, name: doc.name || doc.filename, record: origin === 'personal' ? doc : null,
-    })
-    if (schema.schemaId.value) {
-      await xml.syncFromPastedXml(xmlText)
-      actions.scheduleInlineValidation()
+  const xmlEditorRef = ref(null)
+  const workspace = useGeneratorWorkspace({ sharedSchema, connections, dtdCollapsed, addHistoryEntry, treePresets }, xmlEditorRef)
+  const initialDocument = workspace.create()
+  const drafts = useWorkspaceDrafts(ownerId, workspace)
+  const workspaceReady = ref(false)
+  let initializing = null
+  const { activeDocument, activeId, documents } = workspace
+  const selected = {}
+  for (const [key, value] of Object.entries(initialDocument)) {
+    if (isRef(value)) {
+      selected[key] = computed({
+        get: () => activeDocument.value?.[key].value,
+        set: next => { if (activeDocument.value) activeDocument.value[key].value = next },
+      })
+    } else if (typeof value === 'function') {
+      selected[key] = (...args) => activeDocument.value?.[key](...args)
     }
+  }
+  selected.tree = computed(() => activeDocument.value?.tree)
+  const schema = { ...sharedSchema, ...selected }
+  const xml = selected
+  const tabs = selected
+  const mapping = { ...connections, ...selected }
+  const sourceNames = {
+    personal: 'Мои документы', shared: 'Эталон', import: 'Файл', history: 'История',
+    anonymized: 'Анонимизация', copy: 'Копия', generated: 'Генерация',
+  }
+  const documentTabs = computed(() => documents.map(doc => ({
+    id: doc.id,
+    label: doc.label.value || doc.documentName.value || 'Без имени',
+    origin: sourceNames[doc.personalRecord.value ? 'personal' : doc.source.value] || '',
+    dirty: doc.xmlDirty.value,
+    pinned: doc.pinned.value,
+    busy: doc.filling.value,
+  })))
+
+  function renameDocument(id, label) {
+    const doc = workspace.find(id)
+    if (doc) doc.label.value = label
+  }
+
+  function documentCommand(command, id) {
+    if (command === 'new') return workspace.create()
+    if (command === 'duplicate') return workspace.duplicate(id)
+    if (command === 'pin') return workspace.togglePin(id)
+    if (command === 'save' || command === 'save-as') return handleLibrarySave(command === 'save-as', workspace.find(id))
+    if (command === 'save-all') return saveAllDocuments()
+    return requestClose(workspace.closeTargets(command, id))
+  }
+
+  function findPersonal(name) {
+    return documents.find(doc => doc.personalRecord.value?.name === name)
+  }
+
+  function selectPersonal(name) {
+    const doc = findPersonal(name)
+    if (!doc) return false
+    workspace.select(doc.id)
+    return true
+  }
+
+  async function openSource(xmlText, origin, metadata = {}, reservation = workspace.beginOpen()) {
+    if (!currentUser() || !xmlText?.trim()) return
+    if (origin === 'personal' && selectPersonal(metadata.name)) return
+    const doc = reservation.finish()
+    if (!doc) return
+    await doc.setProgrammaticXml(xmlText, {
+      origin, name: metadata.name || metadata.filename || peekXmlRootElement(xmlText) || '',
+      record: origin === 'personal' ? metadata : null,
+    })
+    if (!currentUser() || workspace.find(doc.id) !== doc) return
+    if (schema.schemaId.value) await doc.syncFromPastedXml(xmlText)
+    if (workspace.find(doc.id) === doc) doc.scheduleInlineValidation()
   }
 
   // XML handed over from the anonymization page (in-memory only).
@@ -93,16 +122,17 @@ export function useGenerator() {
   async function consumeAnonymizeHandoff() {
     const xmlText = anonymizeHandoff.consume()
     if (!xmlText) return
-    await onLoadLibraryDocument(xmlText)
-    error.value = ''
+    await openSource(xmlText, 'anonymized')
   }
 
-  const xmlLibrary = useXmlLibrary({ onLoadDocument: onLoadLibraryDocument })
+  const xmlLibrary = useXmlLibrary({
+    onLoadDocument: openSource, beginOpen: workspace.beginOpen, selectPersonal, current: currentUser,
+  })
   const categoryDocuments = ref({})
   const loadingCategory = ref(null)
 
   const canSaveLibraryDocument = computed(
-    () => !!xml.xmlText.value.trim(),
+    () => !!xml.xmlText.value?.trim(),
   )
 
   const gitPushEnabled = computed(() => {
@@ -130,7 +160,11 @@ export function useGenerator() {
   }
 
   async function handleGitPush({ filename, commitMessage, acknowledgeWarnings = false }) {
-    const xmlText = xml.getEditorXmlText() || xml.xmlText.value || ''
+    const doc = activeDocument.value
+    if (!doc) return
+    const revision = doc.documentRevision.value
+    const current = () => currentUser() && activeDocument.value === doc && doc.documentRevision.value === revision
+    const xmlText = doc.getEditorXmlText()
     const peekedRoot = peekXmlRootElement(xmlText)
     const rootElement = peekedRoot || schema.rootElement.value
     const schemaId = schema.schemaId.value
@@ -154,6 +188,7 @@ export function useGenerator() {
         commitMessage,
         acknowledgeWarnings,
       })
+      if (!current()) return
       clearGitPushWarnings()
       if (result?.status === 'ok') {
         gitPushMessage.value = result.overwritten
@@ -164,6 +199,7 @@ export function useGenerator() {
         gitPushMessage.value = result.message || 'Изменений нет'
       }
     } catch (err) {
+      if (!current()) return
       const pending = extractPushWarnings(err)
       if (pending) {
         gitPushWarnings.value = pending.warnings
@@ -200,36 +236,107 @@ export function useGenerator() {
   }
 
   const saving = ref(false)
+  let closing = false
+  let savingAll = false
 
-  async function handleLibrarySave(asCopy = false) {
-    if (saving.value || !canSaveLibraryDocument.value) return false
-    const revision = xml.documentRevision.value
+  async function handleLibrarySave(asCopy = false, doc = activeDocument.value, stopOnError = false) {
+    if (saving.value || !doc?.getEditorXmlText().trim() || !currentUser()) return false
+    const revision = doc.documentRevision.value
+    const allowed = () => currentUser() && workspace.find(doc.id) === doc
+    const record = doc.personalRecord.value
+    const snapshot = doc.getEditorXmlText()
     saving.value = true
     try {
       const saved = await xmlLibrary.saveCurrentDocument({
-        name: (xml.documentName.value || schema.rootElement.value || 'document').replace(/\.xml$/i, '').replaceAll(':', '-'),
+        name: (doc.documentName.value || doc.rootElement.value || 'document').replace(/\.xml$/i, '').replaceAll(':', '-'),
         schemaId: schema.schemaId.value,
-        xmlText: xml.getEditorXmlText(),
-        record: xml.personalRecord.value,
+        xmlText: snapshot,
+        record,
         asCopy,
+        stopOnError,
+        allowed,
+        findOpenRecord(name) {
+          const other = findPersonal(name)
+          return other && other !== doc ? () => workspace.select(other.id) : null
+        },
       })
-      return !!saved && xml.markSaved(revision, saved)
+      if (!saved || !allowed()) return false
+      const owner = findPersonal(saved.name)
+      if (owner && owner !== doc) {
+        documentDialogs.value?.notify('Запись сохранена. Документ уже связан с другой открытой вкладкой.')
+        return false
+      }
+      return doc.applySavedRecord(revision, saved)
+    } catch (error) {
+      if (allowed()) documentDialogs.value?.notify(error.message)
+      return false
     } finally {
       saving.value = false
     }
   }
 
-  function canReplace(action, reset = false) {
-    return !saving.value && allowReplacement(xml, handleLibrarySave, action, reset)
+  async function saveAllDocuments() {
+    if (saving.value || closing || savingAll) return
+    savingAll = true
+    try {
+      const targets = documents.filter(doc => doc.xmlDirty.value || !doc.personalRecord.value)
+      for (const doc of targets) {
+        if (doc.getEditorXmlText().trim() && !await handleLibrarySave(false, doc, true)) return
+      }
+    } finally {
+      savingAll = false
+    }
+  }
+
+  async function requestClose(ids, logout = false) {
+    if (saving.value || closing || savingAll) return false
+    closing = true
+    const targets = ids.map(workspace.find).filter(Boolean)
+    const revisions = targets.map(doc => doc.documentRevision.value)
+    const valid = () => currentUser() && (!logout || documents.length === targets.length) &&
+      targets.every(doc => workspace.find(doc.id) === doc)
+    try {
+      const allowed = await confirmDocumentClose(
+        targets, doc => handleLibrarySave(false, doc, true),
+        logout ? 'Выйти из аккаунта' : targets.length === 1 ? 'Закрыть вкладку' : 'Закрыть вкладки',
+        valid,
+      )
+      if (!allowed) return false
+      if (!valid() || targets.some((doc, index) => doc.documentRevision.value !== revisions[index])) {
+        documentDialogs.value?.notify('Состояние документов изменилось. Повторите закрытие.')
+        return false
+      }
+      if (logout) {
+        exiting = true
+        workspace.remove(ids, { keepEmpty: false })
+        logoutNotice.value = await drafts.clear() ? '' : 'Не удалось удалить локальные черновики при выходе.'
+      } else {
+        workspace.remove(ids)
+        await drafts.flush()
+      }
+      return true
+    } finally {
+      closing = false
+    }
+  }
+
+  async function canReplace(doc, action, reset = false) {
+    if (saving.value || closing || savingAll || !doc || doc.filling.value) return false
+    return await allowReplacement(doc, () => handleLibrarySave(false, doc), action, reset) &&
+      currentUser() && workspace.find(doc.id) === doc && !doc.filling.value
   }
 
   function warnBeforeUnload(event) {
-    if (!xml.xmlDirty.value) return
+    if (!documents.some(doc => doc.xmlDirty.value)) return
     event.preventDefault()
     event.returnValue = true
   }
 
-  logoutGuard.value = () => canReplace('Выйти из аккаунта')
+  const guard = async () => {
+    await initializing
+    return requestClose(documents.map(doc => doc.id), true)
+  }
+  logoutGuard.value = guard
   window.addEventListener('beforeunload', warnBeforeUnload)
 
   async function handleCreatePersonalFolder(name) {
@@ -277,6 +384,7 @@ export function useGenerator() {
   const shareDialogDocumentName = ref('')
   const shareDialogSubmitting = ref(false)
   const shareDialogError = ref('')
+  let sharedEditorDocument = null
 
   function openSharePersonalDialog(name) {
     shareDialogMode.value = 'personal'
@@ -286,6 +394,7 @@ export function useGenerator() {
   }
 
   function openShareInlineDialog() {
+    sharedEditorDocument = activeDocument.value
     shareDialogMode.value = 'inline'
     shareDialogDocumentName.value = ''
     shareDialogError.value = ''
@@ -309,7 +418,11 @@ export function useGenerator() {
           message,
         )
       } else {
-        const xmlText = xml.getEditorXmlText() || xml.xmlText.value || ''
+        if (!sharedEditorDocument || workspace.find(sharedEditorDocument.id) !== sharedEditorDocument) {
+          shareDialogError.value = 'Вкладка документа уже закрыта.'
+          return
+        }
+        const xmlText = sharedEditorDocument.getEditorXmlText()
         await xmlLibrary.shareCurrentDocument({
           name: name || shareDialogDocumentName.value,
           schemaId: schema.schemaId.value,
@@ -338,97 +451,28 @@ export function useGenerator() {
     }
   })
 
-  const actions = useGeneratorActions({
-    schemaId: schema.schemaId,
-    rootElement: schema.rootElement,
-    elements: schema.elements,
-    mode: schema.mode,
-    repeatCount: schema.repeatCount,
-    repeatOverrides: schema.repeatOverrides,
-    customPaths: schema.customPaths,
-    fillStrategy,
-    llmAlias: mapping.llmAlias,
-    isHybridStrategy,
-    sqlMappings: mapping.sqlMappings,
-    xmlText: xml.xmlText,
-    documentRevision: xml.documentRevision,
-    xmlDirty: xml.xmlDirty,
-    personalRecord: xml.personalRecord,
-    documentName: xml.documentName,
-    buildInfo: xml.buildInfo,
-    validationResult: xml.validationResult,
-    xmlSyncHint: xml.xmlSyncHint,
-    error,
-    generating,
-    filling,
-    validating,
-    autoValidateAfterFill: tabs.autoValidateAfterFill,
-    preserveFilled: tabs.preserveFilled,
-    getEditorXmlText: xml.getEditorXmlText,
-    setProgrammaticXml: xml.setProgrammaticXml,
-    addHistoryEntry,
-  })
-
   watch([xml.documentRevision, schema.schemaId], resetGitPushFeedback, { flush: 'sync' })
-
-  const compare = useGeneratorCompare({
-    schemaId: schema.schemaId,
-    documentRevision: xml.documentRevision,
-    getEditorXmlText: xml.getEditorXmlText,
-    xmlEditorRef: xml.xmlEditorRef,
-    llmAlias: mapping.llmAlias,
-    elementDocs: schema.elementDocs,
-  })
 
   const elementCountLabel = computed(() => formatElements(schema.dtdMeta.value.elementCount))
 
   async function onDtdUploaded(result) {
-    xml.documentRevision.value++
     await schema.applyDtdUpload(result)
-    mapping.resetMappings()
-    if (isHybridStrategy.value) await mapping.refreshMappingPresets()
-    xml.clearGenerationState()
-    error.value = ''
+    if (documents.some(doc => doc.isHybridStrategy.value)) await mapping.refreshMappingPresets()
     dtdCollapsed.value = true
-    tabs.focusStructureTab()
-    tabs.resetHybridTabSwitch()
-
-    await nextTick()
-    const editorXml = xml.getEditorXmlText()
-    if (editorXml?.trim()) {
-      await xml.syncFromPastedXml(editorXml)
-      actions.scheduleInlineValidation()
+    for (const doc of documents) {
+      if (!schema.elements.value.includes(doc.rootElement.value)) doc.rootElement.value = ''
+      doc.scheduleInlineValidation()
     }
   }
 
   async function onEditorClear(reset = false) {
-    if (!await canReplace(reset ? 'Сбросить генератор' : 'Очистить документ', reset)) return
-    await xml.onEditorClear()
-    if (!reset) return
-    structureKey.value++
-    fillStrategy.value = 'ai'
-    mapping.llmAlias.value = mapping.defaultLlmAlias.value || mapping.llmAliases.value[0] || ''
-    tabs.autoValidateAfterFill.value = true
-    tabs.preserveFilled.value = true
-    clearAllDatalistState()
-    error.value = ''
-    schema.rootElement.value = ''
-    schema.mode.value = 'minimal'
-    schema.repeatCount.value = 1
-    schema.repeatOverrides.value = {}
-    schema.customPaths.value = []
-    mapping.resetMappings()
-    mapping.mappingPresetName.value = ''
-    compare.clearCompareReport()
-    tabs.focusStructureTab()
-  }
-
-  watch(mapping.wizardOpen, async (isOpen) => {
-    if (isOpen) {
-      await nextTick()
-      xml.liveXmlText.value = xml.getEditorXmlText() || xml.xmlText.value || ''
+    const doc = activeDocument.value
+    if (!doc || doc.filling.value) return
+    if (await canReplace(doc, reset ? 'Сбросить генератор' : 'Очистить документ', reset)) {
+      if (reset) clearAllDatalistState()
+      await doc.onEditorClear(reset)
     }
-  })
+  }
 
   async function refreshConnectionAliases() {
     const aliases = await getConfigAliases().catch(() => null)
@@ -439,13 +483,19 @@ export function useGenerator() {
     mapping.defaultLlmAlias.value = aliases.default_llm || ''
 
     const available = mapping.llmAliases.value
-    const current = mapping.llmAlias.value
-    if (current && available.includes(current)) return
-
-    mapping.llmAlias.value = mapping.defaultLlmAlias.value || available[0] || ''
+    for (const doc of documents) {
+      if (!available.includes(doc.llmAlias.value)) doc.llmAlias.value = mapping.defaultLlmAlias.value || available[0] || ''
+    }
+    return aliases
   }
 
-  onMounted(async () => {
+  async function refreshTreePresets() {
+    treePresets.value = await listPresets().catch(() => [])
+  }
+
+  async function initialize() {
+    const snapshotPromise = drafts.restore()
+    void refreshTreePresets()
     // Run config-aliases fetch concurrently with schema loading so that LLM/DB
     // aliases are available as soon as possible (avoids a race where the user
     // triggers compare before aliases are populated).
@@ -470,55 +520,65 @@ export function useGenerator() {
       // No saved schemas or API unavailable.
     }
 
-    await aliasesPromise
+    const [aliases, snapshot] = await Promise.all([aliasesPromise, snapshotPromise])
+    if (!currentUser()) return
 
-    await consumeAnonymizeHandoff()
+    if (snapshot?.documents.length) {
+      const byId = new Map(snapshot.documents.map(entry => [entry.id, entry.data]))
+      const restored = []
+      for (const id of new Set(snapshot.order)) {
+        const draft = decodeDocumentDraft(byId.get(id), sharedSchema, aliases)
+        if (!draft) continue
+        const doc = workspace.create(draft, { id, activate: false })
+        if (draft.wasFilling) doc.error.value = 'Заполнение было прервано. Восстановлен исходный XML.'
+        if (draft.removedConnection) doc.error.value += (doc.error.value ? ' ' : '') + 'Выберите доступные подключения.'
+        doc.scheduleInlineValidation()
+        restored.push(doc)
+      }
+      if (restored.length) {
+        workspace.select(workspace.find(snapshot.activeId)?.id ?? restored[0].id)
+        workspace.remove([initialDocument.id])
+      }
+      if (restored.length !== snapshot.order.length) documentDialogs.value?.notify('Часть локальных черновиков не удалось восстановить.')
+    }
+    workspaceReady.value = true
+    drafts.start()
+
+    if (isActive()) await consumeAnonymizeHandoff()
 
     await Promise.all([xmlLibrary.refreshSharedCategories(), xmlLibrary.refreshPersonalDocuments()])
-  })
+  }
 
-  // GeneratorView is kept alive — refresh aliases when returning from Settings
-  // (e.g. after deleting and recreating an LLM alias).
-  let skipNextActivationRefresh = true
-  onActivated(() => {
-    if (skipNextActivationRefresh) {
-      skipNextActivationRefresh = false
-      return
-    }
+  onMounted(() => { initializing = initialize() })
+
+  watch(isActive, active => {
+    if (!active || !workspaceReady.value) return
     refreshConnectionAliases()
+    void refreshTreePresets()
     xmlLibrary.refreshSharedCategories()
     xmlLibrary.refreshPersonalDocuments()
     void consumeAnonymizeHandoff()
   })
 
   onBeforeUnmount(() => {
-    logoutGuard.value = null
+    disposed = true
+    if (logoutGuard.value === guard) logoutGuard.value = null
     window.removeEventListener('beforeunload', warnBeforeUnload)
-    xml.dispose()
-    mapping.dispose()
-    actions.dispose()
+    workspace.remove(documents.map(doc => doc.id), { keepEmpty: false })
+    drafts.dispose()
     clearAllDatalistState()
   })
 
   return {
     generatorRef,
-    structureKey,
-    structureTabRef,
     ...layout,
     leftTabs,
-    error,
-    fillStrategy,
-    isHybridStrategy,
     elementCountLabel,
     generationHistory,
     historyMaxEntries,
     removeHistoryEntry,
     clearGenerationHistory,
     onDtdUploaded,
-    goToValidationError: xml.goToValidationError,
-    goToFillWarning: xml.goToFillWarning,
-    onEditorContentChange: xml.onEditorContentChange,
-    onDocumentPaste: xml.onDocumentPaste,
     libraryActiveScope: xmlLibrary.activeScope,
     sharedCategories: xmlLibrary.sharedCategories,
     personalDocuments: xmlLibrary.personalDocuments,
@@ -526,6 +586,7 @@ export function useGenerator() {
     syncStatus: xmlLibrary.syncStatus,
     librarySyncing: xmlLibrary.syncing,
     libraryLoading: xmlLibrary.loading,
+    openingDocuments: xmlLibrary.openingCount,
     gitPushSubmitting: xmlLibrary.gitPushing,
     libraryError: xmlLibrary.libraryError,
     canSaveLibraryDocument,
@@ -557,29 +618,37 @@ export function useGenerator() {
     openShareInlineDialog,
     closeShareDialog,
     handleShareSubmit,
-    ...schema,
-    ...mapping,
-    ...xml,
+    ...sharedSchema,
+    ...connections,
+    ...selected,
+    ...workspace,
+    workspaceReady,
+    draftWarning: drafts.warning,
+    documentTabs,
+    documentCommand,
+    renameDocument,
+    xmlEditorRef,
+    onEditorContentChange(text, id) {
+      const doc = workspace.find(id)
+      if (doc?.filling.value) xmlEditorRef.value?.setValue(doc.xmlText.value, id)
+      else doc?.onEditorContentChange(text)
+    },
+    onEditorViewState(id, state) {
+      const doc = workspace.find(id)
+      if (doc) doc.viewState.value = state
+    },
+    onDocumentPaste(text, id) {
+      const doc = workspace.find(id)
+      if (doc && !doc.filling.value) void doc.onDocumentPaste(text)
+    },
     onEditorClear,
-    ...tabs,
-    ...actions,
-    ...compare,
     saving,
     async generate() {
-      if (actions.canGenerate.value && await canReplace('Сгенерировать XML заново')) await actions.generate()
+      const doc = activeDocument.value
+      if (doc?.canGenerate.value && await canReplace(doc, 'Сгенерировать XML заново')) await doc.generate()
     },
-    async restoreFromHistory(entry) {
-      if (!entry?.xml_text || !await canReplace('Восстановить XML из истории')) return
-      await xml.restoreFromHistory(entry, error)
-      await actions.validate()
-    },
-    async onXmlFileImported(file) {
-      if (!await canReplace('Импортировать файл')) return
-      await xml.onXmlFileImported(file)
-      actions.scheduleInlineValidation()
-    },
-    generating,
-    filling,
-    validating,
+    restoreFromHistory: entry => entry?.xml_text && openSource(entry.xml_text, 'history', { name: entry.root_element }),
+    beginImport: workspace.beginOpen,
+    onXmlFileImported: (file, reservation) => openSource(file.text, 'import', { name: file.fileName }, reservation),
   }
 }

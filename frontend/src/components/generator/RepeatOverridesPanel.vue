@@ -108,7 +108,6 @@ watch(
   () => props.repeatablePaths,
   () => {
     selectedPath.value = ''
-    pruneStaleOverrides()
   },
 )
 
@@ -116,20 +115,6 @@ function clampCount(raw) {
   const n = Number(raw)
   if (!Number.isFinite(n)) return 1
   return Math.min(100, Math.max(1, Math.round(n)))
-}
-
-function pruneStaleOverrides() {
-  const valid = new Set(props.repeatablePaths.map((p) => p.path))
-  const next = {}
-  let changed = false
-  for (const [path, count] of Object.entries(props.repeatOverrides)) {
-    if (valid.has(path)) {
-      next[path] = count
-    } else {
-      changed = true
-    }
-  }
-  if (changed) emit('update:repeatOverrides', next)
 }
 
 function updateOverride(path, count) {

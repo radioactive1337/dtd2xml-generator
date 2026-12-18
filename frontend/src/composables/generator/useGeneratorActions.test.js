@@ -7,11 +7,20 @@ import { effectScope, ref } from 'vue'
 import { fillXmlStream } from '../../api/fill'
 import { useGeneratorActions } from './useGeneratorActions'
 import { useGeneratorXml } from './useGeneratorXml'
+import { useGeneratorDocument } from './useGeneratorDocument'
+import { useSharedGeneratorSchema } from './useGeneratorSchema'
+import { useSharedGeneratorMapping } from './useGeneratorMapping'
+import { allowReplacement, documentDialogs } from '../documentDialogs'
 
 vi.mock('../../api/generate', () => ({ generateXml: vi.fn() }))
 vi.mock('../../api/validate', () => ({ validateXml: vi.fn() }))
 vi.mock('../../api/xmlCompare', () => ({ analyzeStructure: vi.fn(), explainStructure: vi.fn() }))
 vi.mock('../../api/fill', () => ({ fillXmlStream: vi.fn() }))
+vi.mock('../../api/dtd', () => ({
+  getElementTree: vi.fn().mockResolvedValue({ content_model: { kind: 'EMPTY' } }),
+  listElements: vi.fn().mockResolvedValue([]),
+  clearElementTreeCache: vi.fn(),
+}))
 
 const cleanups = []
 afterEach(() => {
@@ -168,4 +177,97 @@ it('distinguishes a validation service failure from invalid XML', async () => {
   validateXml.mockResolvedValueOnce({ valid: false, errors: [{ message: 'DTD error: parse' }] })
   await a.validate()
   expect(a.validationStatus.value).toBe('Сбой проверки')
+})
+
+function documentContext() {
+  const sharedSchema = useSharedGeneratorSchema()
+  sharedSchema.schemaId.value = 'synthetic'
+  sharedSchema.elements.value = ['doc', 'other']
+  return {
+    sharedSchema, connections: useSharedGeneratorMapping(), treePresets: ref([]),
+    dtdCollapsed: ref(false), addHistoryEntry: vi.fn(),
+  }
+}
+
+it('preserves the single document flow through generation, editing, validation, clear and reset', async () => {
+  const a = useGeneratorDocument(documentContext(), { rootElement: 'doc', autoValidateAfterFill: false })
+  cleanups.push(a.dispose, () => { documentDialogs.value = null })
+  generateXml.mockResolvedValue({ xml_text: '<doc/>', node_count: 1 })
+  await a.generate()
+  a.onEditorContentChange('<doc key="manual"/>')
+  fillXmlStream.mockResolvedValue({ xml_text: '<doc key="filled"/>' })
+  await a.fill()
+  expect(fillXmlStream.mock.calls[0][0].xml_text).toBe('<doc key="manual"/>')
+  validateXml.mockResolvedValue({ valid: true })
+  await a.validate()
+  expect(a.validationResult.value.valid).toBe(true)
+  documentDialogs.value = { open: vi.fn().mockResolvedValue('cancel') }
+  expect(await allowReplacement(a, vi.fn(), 'Заменить XML')).toBe(false)
+  expect(a.xmlText.value).toBe('<doc key="filled"/>')
+  await a.onEditorClear()
+  expect(a.rootElement.value).toBe('doc')
+  await a.onEditorClear(true)
+  expect(a.xmlText.value).toBe('')
+  expect(a.rootElement.value).toBe('')
+  expect(a.mode.value).toBe('minimal')
+})
+
+it('keeps build settings and mappings separate for two identically named documents', async () => {
+  const context = documentContext()
+  const a = useGeneratorDocument(context, { documentName: 'one.xml' })
+  const b = useGeneratorDocument(context, { documentName: 'one.xml', rootElement: 'other' })
+  cleanups.push(a.dispose, b.dispose)
+  expect(a.id).not.toBe(b.id)
+  a.rootElement.value = 'doc'
+  a.mode.value = 'maximal'
+  a.repeatCount.value = 5
+  a.sqlMappings.value.push({ target_element: 'doc', fields: [{ db_col: 'ID', xml_attr: 'id' }] })
+  await b.onEditorClear(true)
+  expect(a.rootElement.value).toBe('doc')
+  expect(a.repeatCount.value).toBe(5)
+  expect(a.sqlMappings.value[0].fields[0].db_col).toBe('ID')
+  expect(b.sqlMappings.value).toEqual([])
+})
+
+it('routes reverse-order stream responses to their original documents even with identical XML', async () => {
+  const a = tab('<doc/>')
+  const b = tab('<doc/>')
+  const streams = []
+  fillXmlStream.mockImplementation((_, onProgress, { signal }) => new Promise(resolve => {
+    streams.push({ resolve, onProgress, signal })
+  }))
+  const first = a.fill()
+  const second = b.fill()
+  streams[1].onProgress({ percent: 35 })
+  expect(a.fillPercent.value).toBe(0)
+  expect(b.fillPercent.value).toBe(35)
+  streams[1].resolve({ xml_text: '<doc id="b"/>' })
+  await second
+  expect(a.filling.value).toBe(true)
+  streams[0].resolve({ xml_text: '<doc id="a"/>' })
+  await first
+  expect(a.xmlText.value).toBe('<doc id="a"/>')
+  expect(b.xmlText.value).toBe('<doc id="b"/>')
+})
+
+it('rejects late streams after cancellation, restart, schema change and disposal', async () => {
+  const doc = tab('<doc/>')
+  const streams = []
+  fillXmlStream.mockImplementation((_, progress, { signal }) => new Promise(resolve => streams.push({ signal, resolve })))
+  const cancelled = doc.fill()
+  doc.cancelFill()
+  expect(streams[0].signal.aborted).toBe(true)
+  expect(doc.filling.value).toBe(false)
+  const restarted = doc.fill()
+  streams[0].resolve({ xml_text: '<old/>' })
+  await cancelled
+  expect(doc.filling.value).toBe(true)
+  doc.schemaId.value = 'new-schema'
+  streams[1].resolve({ xml_text: '<old-schema/>' })
+  await restarted
+  const closed = doc.fill()
+  doc.dispose()
+  streams[2].resolve({ xml_text: '<closed/>' })
+  await closed
+  expect(doc.xmlText.value).toBe('<doc/>')
 })

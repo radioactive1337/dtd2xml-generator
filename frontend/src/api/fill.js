@@ -1,4 +1,4 @@
-import client from './client'
+import client, { workspaceSignal } from './client'
 import { translateApiError } from '../utils/apiErrors'
 import { translateFillStep } from '../utils/fillProgress'
 
@@ -57,7 +57,7 @@ export async function fillXmlStream(request, onProgress, { signal } = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
-    signal,
+    signal: workspaceSignal(signal),
   })
 
   if (!response.ok) {
@@ -81,53 +81,58 @@ export async function fillXmlStream(request, onProgress, { signal } = {}) {
   let buffer = ''
   let result = null
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
 
-    buffer += decoder.decode(value, { stream: true })
-    const { events, remainder } = parseSseChunk(buffer)
-    buffer = remainder
+      buffer += decoder.decode(value, { stream: true })
+      const { events, remainder } = parseSseChunk(buffer)
+      buffer = remainder
 
-    for (const event of events) {
-      if (!event?.step || event.step === 'ping') {
-        continue
-      }
-
-      if (event.step === 'complete') {
-        result = {
-          xml_text: event.xml_text,
-          strategy: request.strategy,
-          warnings: event.warnings || [],
-          provenance: event.provenance || {},
+      for (const event of events) {
+        if (!event?.step || event.step === 'ping') {
+          continue
         }
+
+        if (event.step === 'complete') {
+          result = {
+            xml_text: event.xml_text,
+            strategy: request.strategy,
+            warnings: event.warnings || [],
+            provenance: event.provenance || {},
+          }
+          onProgress?.({
+            step: 'complete',
+            message: translateFillStep('complete'),
+            percent: 100,
+          })
+          continue
+        }
+
+        if (event.step === 'error') {
+          throw new Error(translateApiError(event.message || 'Fill failed'))
+        }
+
+        if (event.step === 'cancelled') {
+          throw new DOMException(event.message || 'Fill cancelled', 'AbortError')
+        }
+
         onProgress?.({
-          step: 'complete',
-          message: translateFillStep('complete'),
-          percent: 100,
+          step: event.step,
+          message: translateFillStep(event.step) || event.message,
+          percent: event.percent ?? 0,
         })
-        continue
       }
-
-      if (event.step === 'error') {
-        throw new Error(translateApiError(event.message || 'Fill failed'))
-      }
-
-      if (event.step === 'cancelled') {
-        throw new DOMException(event.message || 'Fill cancelled', 'AbortError')
-      }
-
-      onProgress?.({
-        step: event.step,
-        message: translateFillStep(event.step) || event.message,
-        percent: event.percent ?? 0,
-      })
     }
-  }
 
-  if (!result?.xml_text) {
-    throw new Error(translateApiError('Fill stream ended without a result'))
-  }
+    if (!result?.xml_text) {
+      throw new Error(translateApiError('Fill stream ended without a result'))
+    }
 
-  return result
+    return result
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
 }

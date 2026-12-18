@@ -1,5 +1,13 @@
 const focusable = 'input:enabled, select:enabled, textarea:enabled, button:enabled, a[href], [tabindex="0"]'
 
+export function navigationIndex(key, current, count, vertical = false) {
+  if (!count) return
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  if (key === (vertical ? 'ArrowUp' : 'ArrowLeft')) return (current + count - 1) % count
+  if (key === (vertical ? 'ArrowDown' : 'ArrowRight')) return (current + 1) % count
+}
+
 export const dialogFocus = {
   mounted(el, binding) {
     const previous = document.activeElement

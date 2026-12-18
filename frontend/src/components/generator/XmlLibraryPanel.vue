@@ -54,6 +54,7 @@
 
     <p v-if="loading" role="status">Загрузка…</p>
     <p v-else-if="libraryError" class="library-error" role="alert">{{ libraryError }}</p>
+    <p v-if="openingDocuments" role="status">Открываем XML…</p>
 
     <div v-if="activeScope === 'shared'" class="library-pane">
       <p v-if="!loading && !libraryError && !syncStatus?.enabled" class="library-hint">
@@ -294,6 +295,7 @@
 import { ref, computed, watch } from 'vue'
 
 const props = defineProps({
+  openingDocuments: { type: Number, default: 0 },
   activeScope: { type: String, default: 'shared' },
   sharedCategories: { type: Array, default: () => [] },
   personalDocuments: { type: Array, default: () => [] },

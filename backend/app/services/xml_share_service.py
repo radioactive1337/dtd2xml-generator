@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from app.auth.users import (
     suggest_similar_usernames,
     validate_username,
 )
+from app.services.personal_document_storage import library_write_lock, publish_json
 from app.user_context import UserContext, user_context_from_record
 
 _SAFE_NAME_RE = re.compile(r"^[\w\-. ()]+$")
@@ -77,15 +79,20 @@ def _resolve_document_name(
     sender_name: str,
     existing: set[str],
 ) -> str:
-    if base_name not in existing:
+    def available(name):
+        return (name.casefold() if os.name == "nt" else name) not in existing
+
+    if os.name == "nt":
+        existing = {name.casefold() for name in existing}
+    if available(base_name):
         return base_name
     candidate = f"{base_name} (от {sender_name})"
-    if candidate not in existing:
+    if available(candidate):
         return candidate
     n = 2
     while True:
         candidate = f"{base_name} (от {sender_name}) ({n})"
-        if candidate not in existing:
+        if available(candidate):
             return candidate
         n += 1
 
@@ -132,7 +139,8 @@ def share_document(
         raise HTTPException(status_code=400, detail="Cannot share a document with yourself")
 
     if request.source_document_name:
-        source = _load_personal_document(sender, request.source_document_name)
+        with library_write_lock(sender.xml_documents_dir):
+            source = _load_personal_document(sender, request.source_document_name)
     else:
         source = request.document.model_dump()
         if not source.get("xml_text"):
@@ -140,29 +148,27 @@ def share_document(
 
     recipient = user_context_from_record(recipient_record)
     base_name = _safe_name(str(source.get("name", "")).strip())
-    resolved_name = _resolve_document_name(
-        base_name,
-        sender.display_name,
-        _existing_names(recipient),
-    )
-    now = _utc_now()
-    payload = {
-        "name": resolved_name,
-        "schema_id": source.get("schema_id", ""),
-        "category": source.get("category", "free-document"),
-        "description": _build_description(source.get("description", ""), request.message),
-        "created_at": now,
-        "updated_at": now,
-        "xml_text": source.get("xml_text", ""),
-        "shared_by_id": sender.user_id,
-        "shared_by_name": sender.display_name,
-        "shared_at": now,
-    }
-    path = _personal_path(recipient, resolved_name)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    with library_write_lock(recipient.xml_documents_dir):
+        resolved_name = _resolve_document_name(
+            base_name,
+            sender.display_name,
+            _existing_names(recipient),
+        )
+        now = _utc_now()
+        payload = {
+            "name": resolved_name,
+            "schema_id": source.get("schema_id", ""),
+            "category": source.get("category", "free-document"),
+            "description": _build_description(source.get("description", ""), request.message),
+            "created_at": now,
+            "updated_at": now,
+            "xml_text": source.get("xml_text", ""),
+            "shared_by_id": sender.user_id,
+            "shared_by_name": sender.display_name,
+            "shared_at": now,
+        }
+        path = _personal_path(recipient, resolved_name)
+        publish_json(path, payload)
     return ShareDocumentResponse(
         recipient_display_name=recipient.display_name,
         document_name=resolved_name,

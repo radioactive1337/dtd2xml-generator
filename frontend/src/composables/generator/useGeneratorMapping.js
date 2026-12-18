@@ -9,21 +9,34 @@ import {
 import { getMappingValidationIssues } from '../../utils/mappingUtils'
 import { usesLlmFill } from '../../utils/fillStrategies'
 
-export function useGeneratorMapping({ schemaId, elements, error, isHybridStrategy, fillStrategy }) {
-  const dbAliases = ref([])
-  const llmAliases = ref([])
-  const defaultLlmAlias = ref('')
-  const llmAlias = ref('')
-  const mappingPresetName = ref('')
-  const selectedMappingPresetNames = ref([])
+export function useSharedGeneratorMapping() {
   const mappingPresets = ref([])
+  let sequence = 0
+  async function refreshMappingPresets() {
+    const request = ++sequence
+    const presets = await listMappingPresets().catch(() => [])
+    if (request === sequence) mappingPresets.value = presets
+  }
+  return { dbAliases: ref([]), llmAliases: ref([]), defaultLlmAlias: ref(''), mappingPresets, refreshMappingPresets }
+}
+
+export function useGeneratorMapping({
+  schemaId, schemaRevision, documentRevision, elements, isHybridStrategy, fillStrategy, connections, initial = {},
+}) {
+  const { llmAliases, defaultLlmAlias, mappingPresets, refreshMappingPresets } = connections
+  const llmAlias = ref(initial.llmAlias ?? (defaultLlmAlias.value || llmAliases.value[0] || ''))
+  const mappingPresetName = ref(initial.mappingPresetName ?? '')
+  const selectedMappingPresetNames = ref(initial.selectedMappingPresetNames ?? [])
   const wizardOpen = ref(false)
   const wizardEditIndex = ref(null)
   const mappingPreview = ref({})
   const suppressPresetMappingSync = ref(false)
-  const sqlMappings = ref([])
+  const sqlMappings = ref(initial.sqlMappings ?? [])
 
   let columnsFetchTimer = null
+  let disposed = false
+  let previewEpoch = 0
+  const previewRequests = new Map()
 
   const usesLlmStrategy = computed(() => usesLlmFill(fillStrategy.value))
 
@@ -102,14 +115,6 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
     }))
   }
 
-  async function refreshMappingPresets() {
-    try {
-      mappingPresets.value = await listMappingPresets()
-    } catch {
-      mappingPresets.value = []
-    }
-  }
-
   async function saveMappingPreset() {
     if (!mappingPresetName.value) return
     const mappings = sqlMappings.value.map(({ _presetSource, ...m }) => m)
@@ -123,7 +128,9 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
   }
 
   async function addMappingsFromPreset(name) {
+    const revision = schemaRevision.value
     const preset = await apiLoadMappingPreset(name)
+    if (disposed || revision !== schemaRevision.value || !selectedMappingPresetNames.value.includes(name)) return
     const newMappings = normalizeMappings(preset.mappings, name)
     const startIdx = sqlMappings.value.length
     sqlMappings.value.push(...newMappings)
@@ -151,12 +158,21 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
       mappingPreview.value = next
       return
     }
+    const query = mapping.query.trim()
+    const alias = mapping.db_alias
+    const epoch = previewEpoch
+    previewRequests.get(mi)?.abort()
+    const controller = new AbortController()
+    previewRequests.set(mi, controller)
+    const current = () => !disposed && epoch === previewEpoch && previewRequests.get(mi) === controller &&
+      sqlMappings.value[mi] === mapping && mapping.query?.trim() === query && mapping.db_alias === alias
     mappingPreview.value = {
       ...mappingPreview.value,
       [mi]: { loading: true, columns: [], row: undefined, error: '' },
     }
     try {
-      const data = await fetchQueryPreview(mapping.db_alias, mapping.query.trim())
+      const data = await fetchQueryPreview(alias, query, controller.signal)
+      if (!current()) return
       mappingPreview.value = {
         ...mappingPreview.value,
         [mi]: {
@@ -167,6 +183,7 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
         },
       }
     } catch (e) {
+      if (!current()) return
       mappingPreview.value = {
         ...mappingPreview.value,
         [mi]: {
@@ -176,6 +193,8 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
           error: e.message || 'Ошибка запроса',
         },
       }
+    } finally {
+      if (previewRequests.get(mi) === controller) previewRequests.delete(mi)
     }
   }
 
@@ -186,10 +205,8 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
         ...mapping,
         _presetSource: sqlMappings.value[idx]._presetSource,
       }
-      refreshMappingPreview(idx)
     } else {
       sqlMappings.value.push(mapping)
-      refreshMappingPreview(sqlMappings.value.length - 1)
     }
     onWizardClose()
   }
@@ -197,20 +214,23 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
   function resetMappings() {
     selectedMappingPresetNames.value = []
     sqlMappings.value = []
+    mappingPreview.value = {}
   }
 
   watch(
     sqlMappings,
     () => {
-      clearTimeout(columnsFetchTimer)
+      clearPreviews()
       columnsFetchTimer = setTimeout(() => {
         sqlMappings.value.forEach((m, mi) => {
           if (m.db_alias && m.query?.trim()) refreshMappingPreview(mi)
         })
       }, 600)
     },
-    { deep: true },
+    { deep: true, flush: 'sync' },
   )
+
+  watch([schemaRevision, documentRevision], clearPreviews, { flush: 'sync' })
 
   watch(isHybridStrategy, (enabled) => {
     if (enabled) refreshMappingPresets()
@@ -233,22 +253,27 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
     }
 
     for (const name of added) {
-      await addMappingsFromPreset(name)
+      await addMappingsFromPreset(name).catch(() => {})
     }
   })
 
   function dispose() {
+    disposed = true
+    clearPreviews()
+  }
+
+  function clearPreviews() {
     clearTimeout(columnsFetchTimer)
+    previewEpoch++
+    for (const controller of previewRequests.values()) controller.abort()
+    previewRequests.clear()
+    mappingPreview.value = {}
   }
 
   return {
-    dbAliases,
-    llmAliases,
-    defaultLlmAlias,
     llmAlias,
     mappingPresetName,
     selectedMappingPresetNames,
-    mappingPresets,
     wizardOpen,
     wizardInitialMapping,
     mappingPreview,
@@ -265,7 +290,6 @@ export function useGeneratorMapping({ schemaId, elements, error, isHybridStrateg
     removeSelectedPreset,
     deleteMappingPreset,
     onWizardFinish,
-    refreshMappingPresets,
     resetMappings,
     dispose,
   }

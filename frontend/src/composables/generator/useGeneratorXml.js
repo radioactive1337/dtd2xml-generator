@@ -14,34 +14,35 @@ function pathsSyncKey(paths) {
 
 export function useGeneratorXml({
   schemaId,
+  schemaRevision = schemaId,
   elements,
   rootElement,
   mode,
   dtdElementPaths,
-  structureTabRef,
+  tree,
   generating,
   filling,
   dtdCollapsed,
+  initial = {},
 }) {
-  const xmlText = ref('')
+  const xmlText = ref(initial.xmlText ?? '')
   const documentRevision = ref(0)
-  const source = ref('empty')
-  const documentName = ref('')
-  const personalRecord = ref(null)
-  const xmlDirty = ref(false)
-  const liveXmlText = ref('')
+  const source = ref(initial.source ?? 'empty')
+  const documentName = ref(initial.documentName ?? '')
+  const personalRecord = ref(initial.personalRecord ?? null)
+  const xmlDirty = ref(initial.xmlDirty ?? false)
   const buildInfo = ref(null)
   const validationResult = ref(null)
   const xmlSyncHint = ref('')
   const xmlEditorRef = ref(null)
 
-  watch([schemaId, documentRevision], clearGenerationState, { flush: 'sync' })
+  watch([schemaId, schemaRevision, documentRevision], clearGenerationState, { flush: 'sync' })
   let skipModeSync = false
   let treeSyncTimer = null
   let lastSyncedPathsKey = ''
 
   const availableElementPaths = computed(() => {
-    const text = (liveXmlText.value || xmlText.value || '').trim()
+    const text = xmlText.value.trim()
     if (!text) return dtdElementPaths.value
     try {
       const parsed = extractXmlElementPaths(text, { skipFormat: true })
@@ -85,7 +86,7 @@ export function useGeneratorXml({
     source.value = origin
     documentName.value = name
     personalRecord.value = record
-    liveXmlText.value = xmlText.value = text || ''
+    xmlText.value = text || ''
     xmlDirty.value = dirty
     xmlEditorRef.value?.setValue?.(xmlText.value)
     await nextTick()
@@ -100,11 +101,18 @@ export function useGeneratorXml({
     return true
   }
 
+  function applySavedRecord(revision, record) {
+    if (markSaved(revision, record)) return true
+    source.value = 'personal'
+    personalRecord.value = record
+    documentName.value = record.name
+    return false
+  }
+
   function onEditorContentChange(text) {
     if (text === xmlText.value) return
     documentRevision.value++
     if (source.value === 'empty') source.value = 'manual'
-    liveXmlText.value = text || ''
     xmlText.value = text || ''
     xmlDirty.value = true
     scheduleTreeSyncFromEditor()
@@ -144,15 +152,6 @@ export function useGeneratorXml({
     }
   }
 
-  async function onXmlFileImported({ text, fileName }) {
-    validationResult.value = null
-    buildInfo.value = null
-    await setProgrammaticXml(text, { origin: 'import', name: fileName })
-    if (schemaId.value) {
-      await syncFromPastedXml(text)
-    }
-  }
-
   async function onDocumentPaste(text) {
     onEditorContentChange(text)
     if (schemaId.value) {
@@ -160,16 +159,10 @@ export function useGeneratorXml({
     }
   }
 
-  async function waitForDtdTreeRef(maxAttempts = 5) {
-    for (let i = 0; i < maxAttempts; i += 1) {
-      const treeRef = structureTabRef.value?.dtdTreeRef
-      if (treeRef) return treeRef
-      await nextTick()
-    }
-    return structureTabRef.value?.dtdTreeRef
-  }
-
   async function applyXmlPathsFromEditor(text, { quiet = false } = {}) {
+    const revision = documentRevision.value
+    const schema = schemaRevision.value
+    const current = () => revision === documentRevision.value && schema === schemaRevision.value
     const trimmed = text?.trim()
     if (!trimmed) {
       xmlSyncHint.value = ''
@@ -201,9 +194,9 @@ export function useGeneratorXml({
         rootElement.value = canonicalRootTag
         await nextTick()
       }
-      const treeRef = await waitForDtdTreeRef()
-      await treeRef?.applyXmlElementPaths(canonicalElementPaths, { quiet })
-      lastSyncedPathsKey = pathsSyncKey(syncPaths)
+      if (!current()) return
+      await tree?.applyXmlElementPaths(canonicalElementPaths, { quiet, current })
+      if (current()) lastSyncedPathsKey = pathsSyncKey(syncPaths)
     } catch (e) {
       xmlSyncHint.value = e.message || 'Не удалось разобрать пути элементов в XML'
     }
@@ -238,18 +231,10 @@ export function useGeneratorXml({
       mode.value = 'custom'
       await nextTick()
       skipModeSync = false
-      await waitForDtdTreeRef()
       await applyXmlPathsFromEditor(text)
     } catch (e) {
       xmlSyncHint.value = e.message || 'Не удалось синхронизировать XML из редактора'
     }
-  }
-
-  async function restoreFromHistory(entry, clearError) {
-    if (!entry?.xml_text) return
-    if (clearError) clearError.value = ''
-    await setProgrammaticXml(entry.xml_text, { origin: 'history', name: entry.root_element })
-    if (schemaId.value) await syncFromPastedXml(entry.xml_text)
   }
 
   function clearGenerationState() {
@@ -278,9 +263,9 @@ export function useGeneratorXml({
     documentName,
     personalRecord,
     markSaved,
+    applySavedRecord,
     documentRevision,
     xmlDirty,
-    liveXmlText,
     buildInfo,
     validationResult,
     xmlSyncHint,
@@ -292,10 +277,9 @@ export function useGeneratorXml({
     setProgrammaticXml,
     onEditorContentChange,
     onEditorClear,
-    onXmlFileImported,
     onDocumentPaste,
     syncFromPastedXml,
-    restoreFromHistory,
+    syncTreeFromEditorIfChanged,
     clearGenerationState,
     dispose,
   }

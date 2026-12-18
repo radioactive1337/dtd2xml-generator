@@ -5,6 +5,7 @@ import appSource from '../App.vue?raw'
 import { useAuth } from './useAuth'
 import { useGenerationHistory } from './useGenerationHistory'
 import { useAnonymizeHandoff } from './useAnonymizeHandoff'
+import { logoutGuard } from './documentDialogs'
 
 vi.mock('../api/auth', () => ({
   login: async (id) => ({ id }),
@@ -12,22 +13,52 @@ vi.mock('../api/auth', () => ({
 }))
 const App = {
   setup: useAuth,
+  components: { GeneratorView: { render: () => h('div') } },
   render: compile(appSource.match(/<router-view[\s\S]*?<\/router-view>/)[0]),
 }
 
 // Mount the actual router outlet and KeepAlive without requiring a browser.
+function removeNode(node) {
+  const siblings = node.parent?.children
+  const index = siblings?.indexOf(node) ?? -1
+  if (index >= 0) siblings.splice(index, 1)
+  node.parent = null
+}
+
+function insertNode(node, parent, anchor) {
+  removeNode(node)
+  parent.children ||= []
+  const index = parent.children.indexOf(anchor)
+  parent.children.splice(index < 0 ? parent.children.length : index, 0, node)
+  node.parent = parent
+}
+
 const renderer = createRenderer({
-  createElement: (type) => ({ type }),
+  createElement: (type) => ({ type, style: {} }),
   createComment: () => ({}),
   createText: () => ({}),
-  setText() {}, setElementText() {}, patchProp() {}, remove() {},
-  insertStaticContent: (_, parent) => [{ parent }, { parent }],
-  insert(el, parent) { el.parent = parent },
+  setText() {}, setElementText() {}, patchProp() {},
+  remove: removeNode,
+  insert: insertNode,
   parentNode: (el) => el.parent,
-  nextSibling: () => null,
+  nextSibling: el => el.parent?.children?.[el.parent.children.indexOf(el) + 1] ?? null,
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps the authenticated user when the workspace cancels logout', async () => {
+  const auth = useAuth()
+  await auth.login('workspace-owner')
+  logoutGuard.value = vi.fn().mockResolvedValue(false)
+  try {
+    expect(await auth.logout()).toBe(false)
+    expect(auth.user.value.id).toBe('workspace-owner')
+    expect(logoutGuard.value).toHaveBeenCalledOnce()
+  } finally {
+    logoutGuard.value = null
+    await auth.logout()
+  }
+})
 
 it('discards cached workspaces on logout and restores only the owner’s history', async () => {
   const values = new Map([['xml-gen-history', '[{"xml_text":"legacy"}]']])

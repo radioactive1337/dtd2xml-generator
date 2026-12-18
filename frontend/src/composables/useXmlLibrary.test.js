@@ -28,3 +28,18 @@ it('does not request a missing catalog or replace an error with an empty state',
   await library.refreshSharedCategories()
   expect(library.libraryError.value).toBeTruthy()
 })
+
+it('opens different records in reverse response order and coalesces repeated clicks', async () => {
+  let resolveFirst
+  const onLoadDocument = vi.fn()
+  const library = useXmlLibrary({ onLoadDocument })
+  api.loadPersonalDocument.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+    .mockResolvedValueOnce({ name: 'B', xml_text: '<b/>' })
+  const pending = library.openPersonalDocument('A')
+  expect(library.openPersonalDocument('A')).toBe(pending)
+  await library.openPersonalDocument('B')
+  resolveFirst({ name: 'A', xml_text: '<a/>' })
+  await pending
+  expect(api.loadPersonalDocument.mock.calls).toEqual([['A'], ['B']])
+  expect(onLoadDocument.mock.calls.map(([text]) => text)).toEqual(['<b/>', '<a/>'])
+})

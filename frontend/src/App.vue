@@ -70,14 +70,18 @@
         </div>
       </div>
     </header>
+    <p v-if="logoutNotice" class="logout-notice" role="alert">{{ logoutNotice }}</p>
     <DocumentDialogs v-if="user" :key="user.id" ref="documentDialogs" />
     <main class="app-main">
       <div class="route-wrapper">
         <router-view v-slot="{ Component, route }">
           <component v-if="route.meta.public" :is="Component" />
-          <keep-alive v-else-if="user" :key="user.id" include="GeneratorView,AnonymizeView">
-            <component :is="Component" />
-          </keep-alive>
+          <template v-else-if="user">
+            <GeneratorView v-show="route.name === 'generator'" :key="user.id" :active="route.name === 'generator'" />
+            <keep-alive :key="user.id" include="AnonymizeView">
+              <component v-if="route.name !== 'generator'" :is="Component" />
+            </keep-alive>
+          </template>
         </router-view>
       </div>
     </main>
@@ -89,7 +93,8 @@ import { ref } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import UiIcon from './components/UiIcon.vue'
 import DocumentDialogs from './components/DocumentDialogs.vue'
-import { documentDialogs, logoutGuard } from './composables/documentDialogs'
+import GeneratorView from './views/GeneratorView.vue'
+import { documentDialogs, logoutNotice } from './composables/documentDialogs'
 import { useRouter } from 'vue-router'
 import { useTheme } from './composables/useTheme'
 import { useAuth } from './composables/useAuth'
@@ -120,11 +125,10 @@ function onFocusOut(event) {
 onClickOutside(menus, () => { menu.value = '' })
 
 async function handleLogout() {
-  if (logoutGuard.value && !await logoutGuard.value()) return
   try {
-    await logout()
+    if (!await logout()) return
   } finally {
-    await router.replace('/login')
+    if (!user.value) await router.replace('/login')
   }
 }
 </script>
@@ -176,6 +180,7 @@ button:hover, a:hover { background: var(--border); color: var(--text); }
 .popup a { color: var(--text); }
 .popup strong { padding: 8px 10px; max-width: 220px; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 .logout { color: var(--danger); }
+.logout-notice { margin: 0; padding: 8px 12px; color: var(--danger); }
 @media (max-width: 690px) {
   .username { display: none; }
   .app-header { padding: 5px 8px 0; flex-wrap: wrap; gap: 2px; }

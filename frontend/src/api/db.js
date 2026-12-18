@@ -8,10 +8,10 @@ export async function fetchQueryColumns(dbAlias, query) {
   return data
 }
 
-export async function fetchQueryPreview(dbAlias, query) {
+export async function fetchQueryPreview(dbAlias, query, signal) {
   const { data } = await client.post('/db/query-preview', {
     db_alias: dbAlias,
     query,
-  })
+  }, { signal })
   return data
 }

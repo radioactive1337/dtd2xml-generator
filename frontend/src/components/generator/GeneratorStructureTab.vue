@@ -57,12 +57,9 @@
         <p v-if="treeSearchError" class="tree-search-error">{{ treeSearchError }}</p>
       </div>
       <DtdTreeView
-        ref="dtdTreeRef"
-        :schema-id="schemaId"
+        :tree="tree"
         :root-element="rootElement"
         :element-docs="elementDocs"
-        @update:paths="$emit('update:customPaths', $event)"
-        @update:root-element="$emit('update:rootElement', $event)"
       />
     </div>
   </div>
@@ -84,6 +81,7 @@ const props = defineProps({
   repeatCount: { type: Number, default: 1 },
   repeatOverrides: { type: Object, default: () => ({}) },
   repeatablePaths: { type: Array, default: () => [] },
+  tree: { type: Object, required: true },
 })
 
 defineEmits([
@@ -91,7 +89,6 @@ defineEmits([
   'update:mode',
   'update:repeatCount',
   'update:repeatOverrides',
-  'update:customPaths',
 ])
 
 const modes = [
@@ -104,7 +101,6 @@ const rootQuery = ref('')
 watch(() => [props.schemaId, props.rootElement], ([, name], [oldSchema]) => {
   if (name || oldSchema !== props.schemaId) rootQuery.value = ''
 })
-const dtdTreeRef = ref(null)
 const treeSearchQuery = ref('')
 const treeSearchError = ref('')
 
@@ -121,13 +117,12 @@ async function onTreeSearch(name) {
   const target = resolveElementName(name, props.elements)
   if (!target) return
 
-  const result = await dtdTreeRef.value?.revealElement(target)
+  const result = await props.tree.revealElement(target)
   if (!result?.ok) {
     treeSearchError.value = result?.error || 'Элемент не найден в дереве'
   }
 }
 
-defineExpose({ dtdTreeRef })
 </script>
 
 <style scoped>

@@ -47,6 +47,7 @@ export async function listElements(schemaId) {
 }
 
 const elementTreeCache = new Map()
+let treeCacheRevision = 0
 
 function cacheKey(schemaId, elementName) {
   return `${schemaId}:${elementName}`
@@ -54,6 +55,7 @@ function cacheKey(schemaId, elementName) {
 
 /** Drop cached element trees for one schema or the entire session. */
 export function clearElementTreeCache(schemaId = null) {
+  treeCacheRevision++
   if (!schemaId) {
     elementTreeCache.clear()
     return
@@ -64,12 +66,13 @@ export function clearElementTreeCache(schemaId = null) {
   }
 }
 
-export async function getElementTree(schemaId, elementName) {
+export async function getElementTree(schemaId, elementName, signal) {
+  const revision = treeCacheRevision
   const key = cacheKey(schemaId, elementName)
   if (elementTreeCache.has(key)) {
     return elementTreeCache.get(key)
   }
-  const { data } = await client.get(`/dtd/${schemaId}/elements/${elementName}/tree`)
-  elementTreeCache.set(key, data)
+  const { data } = await client.get(`/dtd/${schemaId}/elements/${elementName}/tree`, { signal })
+  if (revision === treeCacheRevision) elementTreeCache.set(key, data)
   return data
 }

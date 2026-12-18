@@ -21,7 +21,7 @@ import {
 import { documentDialogs } from './documentDialogs'
 import { translateApiError } from '../utils/apiErrors'
 
-export function useXmlLibrary({ onLoadDocument } = {}) {
+export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, current = () => true } = {}) {
   const activeScope = ref('shared')
   const sharedCategories = ref([])
   const sharedDocuments = ref([])
@@ -203,60 +203,86 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     }
   }
 
-  let openSequence = 0
+  const openingPersonal = new Map()
+  const openingCount = ref(0)
 
   async function openDocument(origin, request) {
-    const seq = ++openSequence
+    const reservation = beginOpen?.()
     const loadError = origin === 'shared' ? sharedError : personalError
     loadError.value = ''
+    openingCount.value++
     try {
-      const doc = await request
-      if (seq === openSequence) await loadIntoEditor(doc.xml_text, origin, doc)
+      const doc = await request()
+      if (current()) await loadIntoEditor(doc.xml_text, origin, doc, reservation)
       return doc
     } catch (error) {
-      if (seq === openSequence) loadError.value = error.message
+      if (current()) loadError.value = error.message
+    } finally {
+      openingCount.value--
+      reservation?.release()
     }
   }
 
   function openSharedDocument(category, docId) {
-    return openDocument('shared', loadSharedDocument(category, docId))
+    return openDocument('shared', () => loadSharedDocument(category, docId))
   }
 
   function openPersonalDocument(name) {
-    return openDocument('personal', loadPersonalDocument(name))
+    if (selectPersonal?.(name)) return Promise.resolve()
+    if (openingPersonal.has(name)) return openingPersonal.get(name)
+    const pending = openDocument('personal', () => loadPersonalDocument(name)).finally(() => openingPersonal.delete(name))
+    openingPersonal.set(name, pending)
+    return pending
   }
 
   async function saveCurrentDocument({
     name, schemaId, xmlText, description = '', record = null, asCopy = false, allowed = () => true,
+    findOpenRecord = () => null, stopOnError = false,
   }) {
     const dialogs = documentDialogs.value
     const meta = personalDocuments.value.find(d => d.name === record?.name) || record
-    async function write(fields, replace) {
+    async function write(fields, replace, expectedVersion) {
       if (!allowed()) throw new Error('Результат изменился. Повторите проверку.')
+      const openRecord = findOpenRecord(fields.name)
+      if (openRecord) {
+        const error = new Error('Документ уже открыт в другой вкладке')
+        error.openRecord = openRecord
+        throw error
+      }
       const payload = {
         category: 'free-document', schema_id: schemaId || '', ...fields, xml_text: xmlText,
       }
-      return replace ? updatePersonalDocument(payload.name, payload) : savePersonalDocument(payload)
+      return replace ? updatePersonalDocument(payload.name, payload, expectedVersion) : savePersonalDocument(payload)
     }
 
     let saved
     let error = ''
+    let versionConflict = null
     if (meta && !asCopy) {
       try {
-        saved = await write(meta, true)
+        const { xml_text, content_version, ...fields } = meta
+        saved = await write(fields, true, record.content_version ?? undefined)
       } catch (e) {
-        error = e.response?.status === 404
-          ? 'Документ удалён. Сохраните его как новый.'
-          : e.message
+        const detail = e.response?.data?.detail
+        if (detail?.code === 'document_version_conflict') versionConflict = detail
+        else if (e.response?.status === 404) error = 'Документ удалён. Сохраните его как новый.'
+        else if (stopOnError) throw e
+        else error = e.message
       }
     }
     if (!saved) {
-      saved = await dialogs.open({
+      const choice = versionConflict && await dialogs.open({
+        versionConflict, action: 'Сохранить документ', write,
+        stopOnError, fields: { ...meta, name: versionConflict.name, folder: versionConflict.folder },
+      })
+      if (versionConflict && !choice) return false
+      saved = choice && choice !== 'save-as' ? choice : await dialogs.open({
         name: meta?.name || name, description: meta?.description || description,
-        folder: meta?.folder || '', folders: personalFolders.value, error, write,
+        folder: meta?.folder || '', folders: personalFolders.value, error, write, stopOnError,
       })
     }
     if (!saved) return false
+    if (!allowed()) return false
     dialogs.notify('Сохранено в библиотеку · ' + saved.name)
     reloadPersonalLibrary().catch(() => {
       dialogs.notify('Документ сохранён. Не удалось обновить список документов.')
@@ -300,9 +326,9 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     return result
   }
 
-  async function loadIntoEditor(xmlText, origin, doc) {
+  async function loadIntoEditor(xmlText, origin, doc, reservation) {
     if (onLoadDocument) {
-      await onLoadDocument(xmlText, origin, doc)
+      await onLoadDocument(xmlText, origin, doc, reservation)
     }
   }
 
@@ -319,6 +345,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     libraryError,
     personalError,
     loading,
+    openingCount,
     refreshSharedCategories,
     loadCategoryDocuments,
     syncFromGit,

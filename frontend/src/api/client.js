@@ -16,11 +16,13 @@ export function abortWorkspaceRequests() {
   workspace = new AbortController()
 }
 
+export function workspaceSignal(signal) {
+  return signal ? AbortSignal.any([workspace.signal, signal]) : workspace.signal
+}
+
 client.interceptors.request.use((config) => {
   if (!config.url?.startsWith('/auth/')) {
-    config.signal = config.signal
-      ? AbortSignal.any([workspace.signal, config.signal])
-      : workspace.signal
+    config.signal = workspaceSignal(config.signal)
   }
   return config
 }, undefined, { synchronous: true })

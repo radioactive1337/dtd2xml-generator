@@ -1,6 +1,6 @@
 import client from './client'
 
-export async function generateXml(config) {
-  const { data } = await client.post('/generate', config)
+export async function generateXml(config, signal) {
+  const { data } = await client.post('/generate', config, { signal })
   return data
 }

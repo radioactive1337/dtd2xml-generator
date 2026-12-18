@@ -79,10 +79,11 @@ export async function loadPersonalDocument(name) {
   return data
 }
 
-export async function updatePersonalDocument(name, document) {
+export async function updatePersonalDocument(name, document, expectedVersion) {
   const { data } = await client.put(
     `/xml-library/personal/${encodeURIComponent(name)}`,
     document,
+    { params: { expected_version: expectedVersion } },
   )
   return data
 }

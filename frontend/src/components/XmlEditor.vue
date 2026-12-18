@@ -1,25 +1,17 @@
 <template>
   <div class="xml-editor">
     <div class="editor-header" @keydown.esc="closeMenus">
-      <div class="file-tab">
-        <button v-if="!narrow" title="Переключить боковую панель (Ctrl+B)" aria-label="Боковая панель" @click="$emit('toggle-panel')">
-          <UiIcon name="panel" />
-        </button>
-        <UiIcon name="file" />
-        <strong :title="filename">{{ filename }}</strong>
-        <span v-if="dirty" class="dirty">● Изменён</span>
-      </div>
       <div class="editor-actions">
         <input ref="fileInput" type="file" accept=".xml,text/xml,application/xml" hidden @change="onFileSelect" />
         <button title="Импорт XML из файла" aria-label="Импорт" @click="triggerImport">
           <UiIcon name="import" /><span>Импорт</span>
         </button>
         <div ref="formatMenuRef" class="format-split">
-          <button :disabled="!modelValue" :title="modelValue ? 'Форматировать (Alt+Shift+F)' : 'Добавьте XML'"
+          <button :disabled="readOnly || !modelValue" :title="modelValue ? 'Форматировать (Alt+Shift+F)' : 'Добавьте XML'"
                   aria-label="Форматировать" @click="formatDocument">
             <b aria-hidden="true">{ }</b><span>Формат<span class="long-label">ировать</span></span>
           </button>
-          <button class="arrow" :disabled="!modelValue" :aria-expanded="formatMenuOpen"
+          <button class="arrow" :disabled="readOnly || !modelValue" :aria-expanded="formatMenuOpen"
                   aria-label="Другие виды форматирования" @click="toggleFormatMenu"><UiIcon name="down" /></button>
           <div v-if="formatMenuOpen" class="more-dropdown-menu format-menu">
             <button @click="formatIndentAttributes">Атрибуты с новой строки</button>
@@ -46,9 +38,9 @@
           <div v-if="moreOpen" class="more-dropdown-menu">
             <small v-if="!modelValue">Для работы с документом добавьте XML</small>
             <small v-if="modelValue && !hasSelection">Выделите фрагмент XML для преобразования</small>
-            <button :disabled="!hasSelection" @click="onMoreEscape">Экранировать</button>
-            <button :disabled="!hasSelection" @click="onMoreUnescape">Деэкранировать</button>
-            <button :disabled="!hasSelection" :title="clearAttributesTitle" @click="clearAttributesInSelection">
+            <button :disabled="readOnly || !hasSelection" @click="onMoreEscape">Экранировать</button>
+            <button :disabled="readOnly || !hasSelection" @click="onMoreUnescape">Деэкранировать</button>
+            <button :disabled="readOnly || !hasSelection" :title="clearAttributesTitle" @click="clearAttributesInSelection">
               Очистить значения атрибутов
             </button>
             <label v-if="hasSelection" title="name у тегов cs:* задаёт ключ поля">
@@ -58,8 +50,8 @@
             <button v-if="gitPushEnabled" :disabled="!modelValue" @click="onMoreGitPush">Отправить в Git</button>
             <button :disabled="!modelValue" @click="onMoreShare">Поделиться</button>
             <hr />
-            <button :disabled="!modelValue && !dirty" @click="clearEditor(false)">Очистить документ</button>
-            <button class="danger" @click="clearEditor(true)">Сбросить генератор</button>
+            <button :disabled="readOnly || (!modelValue && !dirty)" @click="clearEditor(false)">Очистить документ</button>
+            <button class="danger" :disabled="readOnly" @click="clearEditor(true)">Сбросить генератор</button>
           </div>
         </div>
       </div>
@@ -183,12 +175,15 @@ import { formatWarnings } from '../utils/ruPlural'
 import { useTheme } from '../composables/useTheme'
 
 const props = defineProps({
+  beginImport: { type: Function, required: true },
+  documents: { type: Array, required: true },
+  activeId: { type: String, required: true },
+  readOnly: { type: Boolean, default: false },
   modelValue: { type: String, default: '' },
   filename: { type: String, default: 'generated.xml' },
   validationErrors: { type: Array, default: () => [] },
   canSave: { type: Boolean, default: false },
   dirty: Boolean,
-  narrow: Boolean,
   uniqueRanges: { type: Array, default: () => [] },
   gitPushEnabled: { type: Boolean, default: false },
   rootElement: { type: String, default: '' },
@@ -201,6 +196,7 @@ const props = defineProps({
 
 const emit = defineEmits([
   'content-change',
+  'view-state',
   'import',
   'document-paste',
   'clear',
@@ -210,7 +206,6 @@ const emit = defineEmits([
   'push-dialog-open',
   'push-dialog-close',
   'cursor',
-  'toggle-panel',
 ])
 
 const { isDark } = useTheme()
@@ -300,44 +295,76 @@ function defaultPushFilename() {
 }
 let editor = null
 let monaco = null
-let suppressEditorEvent = false
-let pasteFlushTimer = null
+let modelId = ''
 let uniqueDecorations = null
+let switchingModel = false
+const models = new Map()
 
-function replaceWholeDocument(text, source, { silent = false } = {}) {
-  if (!editor) return
-  const model = editor.getModel()
-  if (!model || model.getValue() === text) return
-  if (silent) suppressEditorEvent = true
+function setValue(text, id = modelId, silent = true) {
+  const entry = models.get(id)
+  if (!entry || entry.model.getValue() === text) return
+  const { model } = entry
+  entry.silent = silent
   try {
-    editor.pushUndoStop()
-    editor.executeEdits(source, [{
+    model.pushStackElement()
+    model.pushEditOperations(null, [{
       range: model.getFullModelRange(),
       text,
       forceMoveMarkers: true,
-    }])
-    editor.pushUndoStop()
+    }], () => null)
+    model.pushStackElement()
   } finally {
-    if (silent) suppressEditorEvent = false
+    entry.silent = false
   }
 }
 
-function applyModelValue(val) {
+function reconcileModels() {
   if (!editor) return
-  const next = val || ''
-  if (editor.getValue() === next) return
-  replaceWholeDocument(next, 'xml-document-replace', { silent: true })
-  editor.layout()
+  const ids = new Set(props.documents.map(doc => doc.id))
+  for (const doc of props.documents) {
+    if (models.has(doc.id)) continue
+    const model = monaco.editor.createModel(doc.xmlText.value, 'xml', monaco.Uri.from({
+      scheme: 'xml-generator', path: `/${doc.id}.xml`,
+    }))
+    const entry = { model, viewState: doc.viewState.value, silent: false, subscription: null }
+    entry.subscription = model.onDidChangeContent(() => {
+      if (doc.id === modelId) clearUniqueDecorations()
+      if (!entry.silent) emit('content-change', model.getValue(), doc.id)
+    })
+    models.set(doc.id, entry)
+  }
+  if (modelId !== props.activeId) {
+    captureViewState()
+    switchingModel = true
+    clearUniqueDecorations()
+    modelId = props.activeId
+    const entry = models.get(modelId)
+    editor.setModel(entry?.model ?? null)
+    if (entry?.viewState) editor.restoreViewState(entry.viewState)
+    switchingModel = false
+    emit('cursor', editor.getPosition() || { lineNumber: 1, column: 1 })
+    hasSelection.value = !!editor.getSelection() && !editor.getSelection().isEmpty()
+  }
+  editor.updateOptions({ readOnly: props.readOnly })
+  for (const [id, entry] of models) {
+    if (ids.has(id)) continue
+    entry.subscription.dispose()
+    entry.model.dispose()
+    models.delete(id)
+  }
+  applyUniqueDecorations(props.uniqueRanges)
+  applyValidationErrors(props.validationErrors)
 }
 
-function onModelContentChanged() {
-  clearUniqueDecorations()
-  notifyContentChange()
-}
-
-function notifyContentChange() {
-  if (suppressEditorEvent || !editor) return
-  emit('content-change', editor.getValue())
+function captureViewState() {
+  const entry = models.get(modelId)
+  if (!entry || switchingModel) return
+  const state = editor.saveViewState()
+  if (!state) return
+  const viewState = { cursorState: state.cursorState, viewState: state.viewState, contributionsState: {} }
+  if (JSON.stringify(viewState) === JSON.stringify(entry.viewState)) return
+  entry.viewState = viewState
+  emit('view-state', modelId, viewState)
 }
 
 function escapeRegExp(text) {
@@ -420,15 +447,6 @@ function clearUniqueDecorations() {
   }
 }
 
-function setValue(val) {
-  applyModelValue(val || '')
-}
-
-function schedulePasteFlush() {
-  clearTimeout(pasteFlushTimer)
-  pasteFlushTimer = setTimeout(notifyContentChange, 0)
-}
-
 function isFullDocumentPaste(range) {
   const model = editor?.getModel()
   if (!model || !range) return false
@@ -442,10 +460,9 @@ function isFullDocumentPaste(range) {
 }
 
 function onEditorPaste(e) {
-  schedulePasteFlush()
-  if (!isFullDocumentPaste(e?.range)) return
+  if (props.readOnly || !isFullDocumentPaste(e?.range)) return
   const text = editor.getValue()
-  if (text?.trim()) emit('document-paste', text)
+  if (text?.trim()) emit('document-paste', text, modelId)
 }
 
 onMounted(async () => {
@@ -453,10 +470,9 @@ onMounted(async () => {
   registerXmlFormatter(monaco)
   if (!editorContainer.value) return
   editor = monaco.editor.create(editorContainer.value, {
-    value: props.modelValue,
-    language: 'xml',
+    model: null,
     theme: isDark.value ? 'vs-dark' : 'vs',
-    readOnly: false,
+    readOnly: props.readOnly,
     minimap: { enabled: false },
     wordWrap: 'on',
     fontSize: 14,
@@ -470,17 +486,22 @@ onMounted(async () => {
     automaticLayout: true,
   })
 
-  editor.onDidChangeModelContent(onModelContentChanged)
   editor.onDidPaste(onEditorPaste)
   editor.onDidChangeCursorPosition(({ position }) => emit('cursor', position))
   editor.onDidChangeCursorSelection(() => {
     hasSelection.value = !editor.getSelection()?.isEmpty()
+    captureViewState()
   })
-  applyModelValue(props.modelValue)
-  if (props.uniqueRanges?.length) applyUniqueDecorations(props.uniqueRanges)
+  editor.onDidScrollChange(captureViewState)
+  reconcileModels()
 })
 
-watch(() => props.modelValue, applyModelValue)
+watch(() => [props.activeId, props.documents.map(doc => doc.id), props.readOnly], reconcileModels, { flush: 'post' })
+watch(() => props.activeId, () => {
+  if (!showPushDialog.value) return
+  showPushDialog.value = false
+  emit('push-dialog-close')
+})
 
 watch(
   () => props.uniqueRanges,
@@ -492,41 +513,41 @@ watch(isDark, (dark) => {
   if (monaco) monaco.editor.setTheme(dark ? 'vs-dark' : 'vs')
 })
 
-watch(
-  () => props.validationErrors,
-  (errors) => {
-    if (!editor || !monaco) return
-    const model = editor.getModel()
-    if (!model) return
+function applyValidationErrors(errors) {
+  if (!editor || !monaco) return
+  const model = editor.getModel()
+  if (!model) return
 
-    const lineCount = model.getLineCount()
-    const markers = errors.map((err) => {
-      const line = err.line > 0 && err.line <= lineCount ? err.line : 1
-      const startCol = err.column > 0 ? err.column : 1
-      const lineContent = model.getLineContent(line) || ''
-      const endCol = line === err.line && err.column > 0
-        ? Math.min(startCol + lineContent.length, 9999)
-        : 9999
-      return {
-        severity: monaco.MarkerSeverity.Error,
-        startLineNumber: line,
-        startColumn: startCol,
-        endLineNumber: line,
-        endColumn: endCol,
-        message: err.message,
-      }
-    })
+  const lineCount = model.getLineCount()
+  const markers = errors.map((err) => {
+    const line = err.line > 0 && err.line <= lineCount ? err.line : 1
+    const startCol = err.column > 0 ? err.column : 1
+    const lineContent = model.getLineContent(line) || ''
+    const endCol = line === err.line && err.column > 0
+      ? Math.min(startCol + lineContent.length, 9999)
+      : 9999
+    return {
+      severity: monaco.MarkerSeverity.Error,
+      startLineNumber: line,
+      startColumn: startCol,
+      endLineNumber: line,
+      endColumn: endCol,
+      message: err.message,
+    }
+  })
 
-    monaco.editor.setModelMarkers(model, 'dtd-validation', markers)
-  },
-  { deep: true },
-)
+  monaco.editor.setModelMarkers(model, 'dtd-validation', markers)
+}
+
+watch(() => props.validationErrors, applyValidationErrors, { deep: true })
 
 onBeforeUnmount(() => {
-  clearTimeout(pasteFlushTimer)
-  const model = editor?.getModel()
   editor?.dispose()
-  model?.dispose()
+  for (const entry of models.values()) {
+    entry.subscription.dispose()
+    entry.model.dispose()
+  }
+  models.clear()
 })
 
 function downloadXml() {
@@ -551,28 +572,31 @@ async function onFileSelect(e) {
   if (!file) return
 
   importError.value = ''
+  const reservation = props.beginImport()
   try {
     const text = await readXmlFileAsText(file)
     if (!text.trim()) {
       importError.value = 'Файл пуст'
       return
     }
-    emit('import', { text, fileName: file.name })
+    emit('import', { text, fileName: file.name }, reservation)
   } catch (err) {
     importError.value = err.message || 'Не удалось импортировать XML'
+  } finally {
+    reservation.release()
   }
 }
 
 async function formatDocument() {
-  if (!editor) return
+  if (!editor || props.readOnly) return
   closeFormatMenu()
   await editor.getAction('editor.action.formatDocument')?.run()
 }
 
 function formatIndentAttributes() {
-  if (!editor) return
+  if (!editor || props.readOnly) return
   closeFormatMenu()
-  replaceWholeDocument(formatXmlIndentAttributes(editor.getValue()), 'xml-indent-attributes')
+  setValue(formatXmlIndentAttributes(editor.getValue()), modelId, false)
 }
 
 function closeFormatMenu() {
@@ -586,7 +610,7 @@ function toggleFormatMenu() {
 }
 
 function replaceSelection(transform) {
-  if (!editor) return
+  if (!editor || props.readOnly) return
   const selection = editor.getSelection()
   const model = editor.getModel()
   if (!selection?.isEmpty() && model) {
@@ -596,7 +620,6 @@ function replaceSelection(transform) {
       text: transform(text),
       forceMoveMarkers: true,
     }])
-    notifyContentChange()
   }
 }
 
@@ -610,7 +633,7 @@ function unescapeSelection() {
 
 function clearAttributesInSelection() {
   closeMoreMenu()
-  if (!editor) return
+  if (!editor || props.readOnly) return
   const selection = editor.getSelection()
   const model = editor.getModel()
   if (selection?.isEmpty() || !model) return
@@ -622,7 +645,6 @@ function clearAttributesInSelection() {
     text: clearAttributeValues(text, { keepCsName: keepCsName.value, prefix }),
     forceMoveMarkers: true,
   }])
-  notifyContentChange()
 }
 
 function closeMoreMenu() {
@@ -668,6 +690,7 @@ onClickOutside(moreRef, closeMoreMenu)
 onClickOutside(formatMenuRef, closeFormatMenu)
 
 function clearEditor(reset) {
+  if (props.readOnly) return
   closeMenus()
   emit('clear', reset)
 }
@@ -729,8 +752,8 @@ function goToPosition(line, column) {
   editor.focus()
 }
 
-function getValue() {
-  return editor?.getValue() ?? props.modelValue ?? ''
+function getValue(id = modelId) {
+  return models.get(id)?.model.getValue()
 }
 
 defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
@@ -745,7 +768,7 @@ defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
 }
 
 .xml-editor { container-type: inline-size; }
-.editor-header, .editor-actions, .file-tab, .format-split, .editor-header button {
+.editor-header, .editor-actions, .format-split, .editor-header button {
   display: flex;
   align-items: center;
 }
@@ -767,19 +790,6 @@ defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
 .editor-header button:hover:enabled, .editor-header button[aria-expanded=true] { background: var(--border); }
 .editor-header .arrow { padding: 5px 2px; }
 .editor-header b { font: 600 13px var(--font-mono); }
-.file-tab {
-  gap: 7px;
-  padding: 4px 10px;
-  min-height: 36px;
-  max-width: 100%;
-  min-width: 0;
-  background: var(--bg);
-  border-top: 2px solid var(--accent);
-  border-right: 1px solid var(--border);
-}
-.file-tab svg { flex: none; color: var(--accent); }
-.file-tab strong { font-weight: 500; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dirty { white-space: nowrap; font-size: 12px; color: var(--warning); }
 .editor-actions { gap: 2px; padding: 4px; }
 .format-split, .more-dropdown { position: relative; }
 .more-dropdown-menu {
@@ -816,14 +826,12 @@ defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
 kbd { border: 1px solid var(--border); padding: 1px 4px; font: 12px var(--font-mono); border-radius: 3px; }
 @container (min-width: 590px) {
   .editor-header { flex-wrap: nowrap; }
-  .file-tab { flex-shrink: 1; }
   .editor-actions { flex-shrink: 0; }
 }
 @container (max-width: 760px) {
   .long-label { display: none; }
   .editor-header button { padding-inline: 5px; }
   .editor-actions > button svg, .format-split > button:first-child :is(b, svg) { display: none; }
-  .file-tab { padding-inline: 4px; }
 }
 @container (max-width: 460px) {
   .editor-actions { width: 100%; justify-content: space-between; }

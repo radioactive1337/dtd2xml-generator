@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-import os
 import re
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,6 +32,7 @@ from app.services.attribute_rules_service import (
 )
 from app.services.git_identity_service import ensure_git_commit_author
 from app.services.git_push_service import push_document
+from app.services.personal_document_storage import library_write_lock, publish_json
 from app.services.personal_folder_service import (
     create_folder,
     delete_folder,
@@ -132,6 +132,7 @@ class PersonalDocumentData(BaseModel):
     created_at: str | None = None
     updated_at: str | None = None
     xml_text: str = ""
+    content_version: str | None = None
     shared_by_id: str | None = None
     shared_by_name: str | None = None
     shared_at: str | None = None
@@ -353,14 +354,14 @@ async def load_shared_document(
 
 
 @router.get("/personal/folders", response_model=PersonalFolderListResponse)
-async def list_personal_folders(
+def list_personal_folders(
     user: UserContext = Depends(get_current_user),
 ) -> PersonalFolderListResponse:
     return PersonalFolderListResponse(folders=list_folders(user))
 
 
 @router.post("/personal/folders", response_model=PersonalFolderListResponse)
-async def create_personal_folder(
+def create_personal_folder(
     body: PersonalFolderNameRequest,
     user: UserContext = Depends(get_current_user),
 ) -> PersonalFolderListResponse:
@@ -368,7 +369,7 @@ async def create_personal_folder(
 
 
 @router.patch("/personal/folders/{name}", response_model=PersonalFolderListResponse)
-async def rename_personal_folder(
+def rename_personal_folder(
     name: str,
     body: PersonalFolderNameRequest,
     user: UserContext = Depends(get_current_user),
@@ -377,7 +378,7 @@ async def rename_personal_folder(
 
 
 @router.delete("/personal/folders/{name}", response_model=PersonalFolderListResponse)
-async def delete_personal_folder(
+def delete_personal_folder(
     name: str,
     user: UserContext = Depends(get_current_user),
 ) -> PersonalFolderListResponse:
@@ -385,160 +386,159 @@ async def delete_personal_folder(
 
 
 @router.get("/personal", response_model=list[PersonalDocumentSummary])
-async def list_personal_documents(
+def list_personal_documents(
     schema_id: str | None = Query(default=None),
     user: UserContext = Depends(get_current_user),
 ) -> list[PersonalDocumentSummary]:
     user.xml_documents_dir.mkdir(parents=True, exist_ok=True)
     summaries: list[PersonalDocumentSummary] = []
-    for path in sorted(user.xml_documents_dir.glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning("Skipping unreadable personal document %s: %s", path.name, exc)
-            continue
-        doc_schema = data.get("schema_id", "")
-        if schema_id and doc_schema != schema_id:
-            continue
-        summaries.append(
-            PersonalDocumentSummary(
-                name=data.get("name", path.stem),
-                schema_id=doc_schema,
-                category=data.get("category", ""),
-                folder=data.get("folder", "") or "",
-                description=data.get("description", ""),
-                created_at=data.get("created_at", ""),
-                updated_at=data.get("updated_at", ""),
-                shared_by_id=data.get("shared_by_id"),
-                shared_by_name=data.get("shared_by_name"),
-                shared_at=data.get("shared_at"),
+    with library_write_lock(user.xml_documents_dir):
+        for path in sorted(user.xml_documents_dir.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError) as exc:
+                logger.warning("Skipping unreadable personal document %s: %s", path.name, exc)
+                continue
+            doc_schema = data.get("schema_id", "")
+            if schema_id and doc_schema != schema_id:
+                continue
+            summaries.append(
+                PersonalDocumentSummary(
+                    name=data.get("name", path.stem),
+                    schema_id=doc_schema,
+                    category=data.get("category", ""),
+                    folder=data.get("folder", "") or "",
+                    description=data.get("description", ""),
+                    created_at=data.get("created_at", ""),
+                    updated_at=data.get("updated_at", ""),
+                    shared_by_id=data.get("shared_by_id"),
+                    shared_by_name=data.get("shared_by_name"),
+                    shared_at=data.get("shared_at"),
+                )
             )
-        )
     return summaries
 
 
 @router.post("/share", response_model=ShareDocumentResponse)
-async def share_personal_document(
+def share_personal_document(
     body: ShareDocumentRequest,
     user: UserContext = Depends(get_current_user),
 ) -> ShareDocumentResponse:
     return share_document(user, body)
 
 
+def _content_version(xml_text: str) -> str:
+    return hashlib.sha256(xml_text.encode("utf-8")).hexdigest()
+
+
+def _record_data(payload: dict) -> PersonalDocumentData:
+    return PersonalDocumentData(**{
+        **payload, "content_version": _content_version(payload.get("xml_text", "")),
+    })
+
+
+def _read_personal_record(path: Path, name: str) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"Personal document '{name}' not found") from exc
+
+
 @router.post("/personal", response_model=PersonalDocumentData)
-async def save_personal_document(
+def save_personal_document(
     document: PersonalDocumentData,
     user: UserContext = Depends(get_current_user),
     create_only: bool = False,
 ) -> PersonalDocumentData:
     path = _personal_path(user, document.name)
-    now = _utc_now()
-    created_at = document.created_at or now
-    payload = document.model_dump()
-    payload["folder"] = resolve_folder_assignment(user, document.folder)
-    payload["created_at"] = created_at
-    payload["updated_at"] = now
-    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    if create_only:
-        # Publish a complete file exclusively, including across worker processes.
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            temporary = Path(tmp.name)
-        try:
-            temporary.write_text(text, encoding="utf-8")
-            if os.name == "nt":
-                # Windows rename fails if the destination already exists.
-                temporary.rename(path)
-            else:
-                os.link(temporary, path)
-        except FileExistsError as exc:
-            existing = json.loads(path.read_text(encoding="utf-8"))
+    with library_write_lock(path.parent):
+        if create_only and path.exists():
+            existing = _read_personal_record(path, document.name)
             raise HTTPException(status_code=409, detail={
+                "code": "document_name_exists",
                 "message": "Документ с таким именем уже существует",
                 "name": existing["name"],
                 "folder": existing.get("folder", ""),
-            }) from exc
-        finally:
-            temporary.unlink(missing_ok=True)
-    else:
-        path.write_text(text, encoding="utf-8")
-    return PersonalDocumentData(**payload)
+                "content_version": _content_version(existing.get("xml_text", "")),
+            })
+        now = _utc_now()
+        payload = document.model_dump(exclude={"content_version"})
+        payload["folder"] = resolve_folder_assignment(user, document.folder)
+        payload["created_at"] = document.created_at or now
+        payload["updated_at"] = now
+        publish_json(path, payload)
+    return _record_data(payload)
 
 
 @router.get("/personal/{name}", response_model=PersonalDocumentData)
-async def load_personal_document(
+def load_personal_document(
     name: str,
     user: UserContext = Depends(get_current_user),
 ) -> PersonalDocumentData:
     path = _personal_path(user, name)
-    if not path.exists():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Personal document '{name}' not found",
-        )
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return PersonalDocumentData(**data)
+    with library_write_lock(path.parent):
+        return _record_data(_read_personal_record(path, name))
 
 
 @router.put("/personal/{name}", response_model=PersonalDocumentData)
-async def update_personal_document(
+def update_personal_document(
     name: str,
     document: PersonalDocumentData,
     user: UserContext = Depends(get_current_user),
+    expected_version: str | None = None,
 ) -> PersonalDocumentData:
     safe = _safe_name(name)
     if document.name != safe:
         raise HTTPException(status_code=400, detail="Document name in body must match URL")
     path = _personal_path(user, name)
-    if not path.exists():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Personal document '{name}' not found",
+    with library_write_lock(path.parent):
+        existing = _read_personal_record(path, name)
+        current_xml = existing.get("xml_text", "")
+        version = _content_version(current_xml)
+        if expected_version is not None and expected_version != version and document.xml_text != current_xml:
+            raise HTTPException(status_code=409, detail={
+                "code": "document_version_conflict",
+                "message": "The library document has changed since it was opened",
+                "name": existing["name"],
+                "folder": existing.get("folder", ""),
+                "content_version": version,
+            })
+        now = _utc_now()
+        payload = document.model_dump(exclude={"content_version"})
+        payload["folder"] = (
+            existing.get("folder", "") if expected_version is not None
+            else resolve_folder_assignment(user, document.folder)
         )
-    existing = json.loads(path.read_text(encoding="utf-8"))
-    now = _utc_now()
-    payload = document.model_dump()
-    payload["folder"] = resolve_folder_assignment(user, document.folder)
-    payload["created_at"] = existing.get("created_at") or now
-    payload["updated_at"] = now
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    return PersonalDocumentData(**payload)
+        payload["created_at"] = existing.get("created_at") or now
+        payload["updated_at"] = now
+        publish_json(path, payload)
+    return _record_data(payload)
 
 
 @router.patch("/personal/{name}/folder", response_model=PersonalDocumentData)
-async def move_personal_document(
+def move_personal_document(
     name: str,
     body: PersonalDocumentFolderRequest,
     user: UserContext = Depends(get_current_user),
 ) -> PersonalDocumentData:
     path = _personal_path(user, name)
-    if not path.exists():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Personal document '{name}' not found",
-        )
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data["folder"] = resolve_folder_assignment(user, body.folder)
-    data["updated_at"] = _utc_now()
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    return PersonalDocumentData(**data)
+    with library_write_lock(path.parent):
+        data = _read_personal_record(path, name)
+        data["folder"] = resolve_folder_assignment(user, body.folder)
+        data["updated_at"] = _utc_now()
+        publish_json(path, data)
+    return _record_data(data)
 
 
 @router.delete("/personal/{name}")
-async def delete_personal_document(
+def delete_personal_document(
     name: str,
     user: UserContext = Depends(get_current_user),
 ) -> dict[str, str]:
     path = _personal_path(user, name)
-    if not path.exists():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Personal document '{name}' not found",
-        )
-    path.unlink()
+    with library_write_lock(path.parent):
+        try:
+            path.unlink()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Personal document '{name}' not found") from exc
     return {"status": "deleted", "name": name}

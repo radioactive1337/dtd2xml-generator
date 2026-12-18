@@ -1,17 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import GeneratorView from '../views/GeneratorView.vue'
-import AnonymizeView from '../views/AnonymizeView.vue'
-import SettingsView from '../views/SettingsView.vue'
-import AdminView from '../views/AdminView.vue'
 import LoginView from '../views/LoginView.vue'
 import { useAuth } from '../composables/useAuth'
 
 const routes = [
   { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
   { path: '/', name: 'generator', component: GeneratorView },
-  { path: '/anonymize', name: 'anonymize', component: AnonymizeView },
-  { path: '/settings', name: 'settings', component: SettingsView },
-  { path: '/admin', name: 'admin', component: AdminView, meta: { admin: true } },
+  { path: '/anonymize', name: 'anonymize', component: () => import('../views/AnonymizeView.vue') },
+  { path: '/settings', name: 'settings', component: () => import('../views/SettingsView.vue') },
+  { path: '/admin', name: 'admin', component: () => import('../views/AdminView.vue'), meta: { admin: true } },
 ]
 
 const router = createRouter({

@@ -1,5 +1,6 @@
 <template>
-  <div class="workspace">
+  <div v-if="workspaceReady && activeId" class="workspace">
+    <p v-if="draftWarning" class="workspace-warning" role="alert">{{ draftWarning }}</p>
     <PaneSwitch v-if="narrow" v-model="showXml" />
     <div class="generator" ref="generatorRef">
       <div v-show="leftVisible" class="generator-left" :style="{ width: leftWidth + 'px' }">
@@ -39,10 +40,10 @@
               Схема DTD недоступна. {{ isAdmin ? 'Загрузите схему выше.' : 'Обратитесь к администратору.' }}
             </p>
             <GeneratorStructureTab
-              :key="structureKey"
+              :key="`${activeId}:${structureKey}`"
               v-if="schemaId"
               v-show="activeTab === 'structure'"
-              ref="structureTabRef"
+              :tree="tree"
               :schema-id="schemaId"
               :elements="elements"
               :element-docs="elementDocs"
@@ -51,7 +52,6 @@
               v-model:repeat-count="repeatCount"
               v-model:repeat-overrides="repeatOverrides"
               :repeatable-paths="repeatablePaths"
-              v-model:custom-paths="customPaths"
             />
 
             <GeneratorDataTab
@@ -121,6 +121,7 @@
               :sync-status="syncStatus"
               :library-syncing="librarySyncing"
               :library-loading="libraryLoading"
+              :opening-documents="openingDocuments"
               :library-error="libraryError"
               :category-documents="categoryDocuments"
               :loading-category="loadingCategory"
@@ -180,7 +181,7 @@
           :open="wizardOpen"
           :initial-mapping="wizardInitialMapping"
           :schema-id="schemaId"
-          :xml-text="liveXmlText || xmlText"
+          :xml-text="xmlText"
           :elements="elements"
           :element-docs="elementDocs"
           :element-attribute-docs="elementAttributeDocs"
@@ -196,14 +197,26 @@
       <div v-show="leftVisible && !narrow" class="col-divider" @mousedown.prevent="startHResize" title="Потяните для изменения ширины" />
 
       <div v-show="rightVisible" class="generator-right">
+        <DocumentTabs
+          :tabs="documentTabs"
+          :active-id="activeId"
+          :show-panel-toggle="!narrow"
+          @select="select"
+          @command="documentCommand"
+          @move="move"
+          @rename="renameDocument"
+          @toggle-panel="togglePanel"
+        />
         <XmlEditor
           ref="xmlEditorRef"
+          :documents="documents"
+          :active-id="activeId"
+          :read-only="filling"
+          :begin-import="beginImport"
           :model-value="xmlText"
           :filename="filename"
           :dirty="xmlDirty"
-          :narrow="narrow"
           @cursor="cursor = $event"
-          @toggle-panel="togglePanel"
           :validation-errors="validationResult?.valid === false ? validationResult.errors : []"
           :can-save="canSaveLibraryDocument && !saving"
           :unique-ranges="uniqueRanges"
@@ -215,6 +228,7 @@
           :git-push-warnings="gitPushWarnings"
           :git-push-warning-count="gitPushWarningCount"
           @content-change="onEditorContentChange"
+          @view-state="onEditorViewState"
           @clear="onEditorClear"
           @import="onXmlFileImported"
           @document-paste="onDocumentPaste"
@@ -250,16 +264,18 @@
       <span>{{ encoding }}</span>
     </footer>
   </div>
+  <p v-else-if="!workspaceReady" role="status">Восстановление рабочего пространства…</p>
 </template>
 
 <script setup>
 defineOptions({ name: 'GeneratorView' })
 
-import { computed, nextTick, onActivated, onDeactivated, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { formatNodes, formatCount, formatErrors } from '../utils/ruPlural'
 import { exportEncoding } from '../utils/xmlDownload'
 import PaneSwitch from '../components/PaneSwitch.vue'
 import XmlEditor from '../components/XmlEditor.vue'
+import DocumentTabs from '../components/generator/DocumentTabs.vue'
 import MappingWizard from '../components/MappingWizard.vue'
 import GeneratorDtdSection from '../components/generator/GeneratorDtdSection.vue'
 import GeneratorLeftTabs from '../components/generator/GeneratorLeftTabs.vue'
@@ -276,15 +292,19 @@ import { useGenerator } from '../composables/generator/useGenerator'
 import { useAuth } from '../composables/useAuth'
 
 const { isAdmin } = useAuth()
+const props = defineProps({ active: { type: Boolean, default: true } })
 
 const {
   generatorRef,
-  structureTabRef,
+  workspaceReady, draftWarning, onEditorViewState,
+  activeId, documents, documentTabs, select, move, documentCommand, renameDocument,
+  tree,
   xmlEditorRef,
   xmlDirty, documentName, validationStatus, validationFailure, saving,
   leftWidth, narrow, showXml, leftVisible, rightVisible, togglePanel,
   dtdCollapsed,
   startHResize,
+  stopResize,
   leftTabs,
   schemaId,
   dtdMeta,
@@ -298,7 +318,6 @@ const {
   repeatCount,
   repeatOverrides,
   repeatablePaths,
-  customPaths,
   fillStrategy,
   isHybridStrategy,
   dbAliases,
@@ -318,7 +337,6 @@ const {
   hasLlmBlocker,
   availableElementPaths,
   xmlText,
-  liveXmlText,
   buildInfo,
   generating,
   filling,
@@ -356,6 +374,7 @@ const {
   onEditorContentChange,
   onEditorClear,
   onXmlFileImported,
+  beginImport,
   onDocumentPaste,
   restoreFromHistory,
   removeHistoryEntry,
@@ -367,6 +386,7 @@ const {
   syncStatus,
   librarySyncing,
   libraryLoading,
+  openingDocuments,
   libraryError,
   canSaveLibraryDocument,
   gitPushEnabled,
@@ -414,7 +434,7 @@ const {
   runExplain,
   goToComparePath,
   source, structureKey,
-} = useGenerator()
+} = useGenerator(() => props.active)
 
 const errorCount = computed(() => validationResult.value?.errors?.length || 0)
 async function reveal(goTo, target) {
@@ -451,12 +471,24 @@ function shortcut(event) {
 function removeShortcut() {
   window.removeEventListener('keydown', shortcut, true)
 }
-onActivated(() => window.addEventListener('keydown', shortcut, true))
-onDeactivated(removeShortcut)
+watch(() => props.active, (active) => {
+  if (active) window.addEventListener('keydown', shortcut, true)
+  else {
+    removeShortcut()
+    stopResize()
+  }
+}, { immediate: true })
 onBeforeUnmount(removeShortcut)
 </script>
 
 <style scoped>
+.workspace-warning {
+  margin: 0;
+  padding: 5px 10px;
+  color: var(--warning);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
 .status-bar {
   display: flex;
   align-items: center;

@@ -131,6 +131,47 @@ def test_personal_crud(client: TestClient):
     assert response.status_code == 404
 
 
+def test_conditional_put_serializes_competing_changes_and_preserves_folder(client: TestClient):
+    base = client.post("/api/xml-library/personal", json=SAMPLE_PERSONAL).json()
+    path = "/api/xml-library/personal/Мой%20тест"
+    client.post("/api/xml-library/personal/folders", json={"name": "Moved"})
+    assert client.patch(path + "/folder", json={"folder": "Moved"}).status_code == 200
+    assert client.get(path).json()["content_version"] == base["content_version"]
+
+    def update(value):
+        return client.put(path, params={"expected_version": base["content_version"]},
+                          json={**SAMPLE_PERSONAL, "xml_text": value})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(update, ["<root>A</root>", "<root>B</root>"]))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    saved = next(response.json() for response in responses if response.status_code == 200)
+    conflict = next(response.json()["detail"] for response in responses if response.status_code == 409)
+    assert conflict["code"] == "document_version_conflict"
+    assert conflict["content_version"] == saved["content_version"]
+    assert saved["created_at"] == base["created_at"]
+    assert saved["folder"] == "Moved"
+    assert client.get(path).json()["xml_text"] == saved["xml_text"]
+    assert update(saved["xml_text"]).status_code == 200
+    assert client.delete(path).status_code == 200
+    assert update("<root>late</root>").status_code == 404
+
+
+def test_conditional_put_checks_the_signed_in_accounts_record(user_a_client, user_b_client):
+    a = user_a_client.post("/api/xml-library/personal", json=SAMPLE_PERSONAL).json()
+    b = user_b_client.post("/api/xml-library/personal", json={
+        **SAMPLE_PERSONAL, "xml_text": "<root>other owner</root>",
+    }).json()
+    path = "/api/xml-library/personal/Мой%20тест"
+    result = user_b_client.put(path, params={"expected_version": a["content_version"]}, json={
+        **SAMPLE_PERSONAL, "xml_text": "<root>conflict</root>",
+    })
+    assert result.status_code == 409
+    assert result.json()["detail"]["content_version"] == b["content_version"]
+    assert user_b_client.get(path).json()["xml_text"] == b["xml_text"]
+    assert user_a_client.get(path).json()["xml_text"] == a["xml_text"]
+
+
 def test_personal_folders_round_trip(client: TestClient):
     response = client.post("/api/xml-library/personal/folders", json={"name": "  Черновики  "})
     assert response.status_code == 200, response.text
