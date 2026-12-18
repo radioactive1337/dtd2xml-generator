@@ -1,5 +1,6 @@
 """Tests for XML library API endpoints."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -11,7 +12,6 @@ from app.config import ReferenceXmlSettings
 from app.core.dtd_models import AttributeDef, ContentNode, DTDSchema, ElementDef
 from app.services.git_push_service import PushResult
 from app.services.reference_xml_sync import SyncResult
-from app.user_context import dev_user_context
 
 SAMPLE_PERSONAL = {
     "name": "Мой тест",
@@ -106,11 +106,6 @@ def test_shared_sync(client: TestClient, reference_xml_tree: Path):
 
 
 def test_personal_crud(client: TestClient):
-    docs_dir = dev_user_context().xml_documents_dir
-    docs_dir.mkdir(parents=True, exist_ok=True)
-    for path in docs_dir.glob("*.json"):
-        path.unlink()
-
     response = client.post("/api/xml-library/personal", json=SAMPLE_PERSONAL)
     assert response.status_code == 200
     assert response.json()["name"] == "Мой тест"
@@ -136,19 +131,7 @@ def test_personal_crud(client: TestClient):
     assert response.status_code == 404
 
 
-def _clean_personal_storage() -> None:
-    docs_dir = dev_user_context().xml_documents_dir
-    docs_dir.mkdir(parents=True, exist_ok=True)
-    for path in docs_dir.glob("*.json"):
-        path.unlink()
-    registry = docs_dir / "_meta" / "folders.json"
-    if registry.exists():
-        registry.unlink()
-
-
 def test_personal_folders_round_trip(client: TestClient):
-    _clean_personal_storage()
-
     response = client.post("/api/xml-library/personal/folders", json={"name": "  Черновики  "})
     assert response.status_code == 200, response.text
     assert response.json()["folders"] == ["Черновики"]
@@ -212,11 +195,6 @@ def test_personal_folders_round_trip(client: TestClient):
 
 
 def test_list_personal_filters_by_schema(client: TestClient):
-    docs_dir = dev_user_context().xml_documents_dir
-    docs_dir.mkdir(parents=True, exist_ok=True)
-    for path in docs_dir.glob("*.json"):
-        path.unlink()
-
     client.post("/api/xml-library/personal", json=SAMPLE_PERSONAL)
     client.post(
         "/api/xml-library/personal",
@@ -456,3 +434,38 @@ def test_push_proceeds_when_warnings_acknowledged(
     assert response.json()["status"] == "ok"
     assert response.json()["warnings"]
     push_mock.assert_called_once()
+
+
+def test_create_only_is_exclusive_across_folders(client: TestClient):
+    base = "/api/xml-library/personal"
+    for folder in ("one", "two"):
+        assert client.post(f"{base}/folders", json={"name": folder}).is_success
+
+    def create(folder):
+        return client.post(f"{base}?create_only=true", json={
+            **SAMPLE_PERSONAL, "folder": folder, "xml_text": f"<{folder}/>",
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        success, conflict = sorted(pool.map(create, ("one", "two")), key=lambda r: r.status_code)
+    assert (success.status_code, conflict.status_code) == (200, 409)
+    doc = success.json()
+    assert conflict.json()["detail"]["folder"] == doc["folder"]
+    url = f"{base}/{doc['name']}"
+    assert client.get(url).json() == doc
+    updated = client.put(url, json={**doc, "xml_text": "<changed/>", "created_at": "ignored"})
+    assert updated.is_success
+    for key in ("description", "folder", "created_at"):
+        assert updated.json()[key] == doc[key]
+    assert client.delete(url).is_success
+    assert client.put(url, json=doc).status_code == 404
+
+
+def test_create_only_is_per_account(auth_client: TestClient):
+    base = "/api/xml-library/personal"
+    for username in ("first", "second"):
+        assert auth_client.post("/api/auth/login", json={"username": username, "create": True}).is_success
+        assert auth_client.put(f"{base}/Мой тест", json=SAMPLE_PERSONAL).status_code == 404
+        assert auth_client.post(f"{base}?create_only=true", json=SAMPLE_PERSONAL).is_success
+        assert auth_client.post(base, json={**SAMPLE_PERSONAL, "xml_text": "<legacy/>"}).is_success
+        auth_client.post("/api/auth/logout")

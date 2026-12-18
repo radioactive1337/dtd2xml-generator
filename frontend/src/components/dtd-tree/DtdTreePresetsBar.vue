@@ -1,7 +1,8 @@
 <template>
   <div class="tree-header">
-    <div class="panel-title">Дерево (свой режим)</div>
-    <div class="tree-actions">
+    <span>Дерево DTD</span>
+    <button class="btn-secondary" :aria-expanded="expanded" @click="expanded = !expanded">Пресеты {{ expanded ? '▴' : '▾' }}</button>
+    <div v-show="expanded" class="tree-actions">
       <input
         :value="presetName"
         placeholder="Имя пресета"
@@ -34,6 +35,8 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
+const expanded = ref(false)
 defineProps({
   presetName: { type: String, default: '' },
   loadPresetName: { type: String, default: '' },
@@ -61,12 +64,13 @@ function onPresetSelect(event) {
 }
 
 .tree-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
   gap: 6px;
   align-items: center;
   flex-wrap: wrap;
 }
 
-.preset-input { width: 140px; }
-.preset-select { width: 180px; }
+.tree-header button { padding: 4px 8px; font-size: 13px; }
 </style>

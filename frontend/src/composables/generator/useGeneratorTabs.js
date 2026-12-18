@@ -4,15 +4,17 @@ import { usesDbFill } from '../../utils/fillStrategies'
 const ACTIVE_TAB_KEY = 'xml-gen-left-tab'
 const AUTO_VALIDATE_KEY = 'xml-gen-auto-validate'
 const PRESERVE_FILLED_KEY = 'xml-gen-preserve-filled'
-export const TAB_ORDER = ['structure', 'data', 'results', 'compare', 'library']
-
 export const leftTabs = [
   { id: 'structure', label: 'Структура' },
   { id: 'data', label: 'Данные' },
-  { id: 'results', label: 'Результат' },
-  { id: 'compare', label: 'Сравнение' },
-  { id: 'library', label: 'Библиотека' },
+  { id: 'results', label: 'Проверка' },
 ]
+export const tools = [
+  { id: 'library', label: 'Библиотека' },
+  { id: 'compare', label: 'Сравнение' },
+  { id: 'history', label: 'История' },
+]
+const TAB_ORDER = [...leftTabs, ...tools].map(tab => tab.id)
 
 function readBoolPreference(key, defaultValue) {
   try {
@@ -89,7 +91,7 @@ export function useGeneratorTabs({
 
   const dataTabBadgeLabel = computed(() => {
     if (hasMappingBlockers.value) return 'Ошибки в SQL-маппингах'
-    if (hasLlmBlocker.value) return 'Не выбран LLM-алиас'
+    if (hasLlmBlocker.value) return 'Не выбрана модель ИИ'
     if (isHybridStrategy.value && !sqlMappings.value.length) return 'Нет SQL-маппингов для стратегии с БД'
     return ''
   })
@@ -99,7 +101,6 @@ export function useGeneratorTabs({
     if (validationResult.value?.valid === true) return 'ok'
     if (xmlSyncHint.value) return 'error'
     if (buildInfo.value?.warnings?.length) return 'warn'
-    if (buildInfo.value && !buildInfo.value.warnings?.length) return 'ok'
     return null
   })
 
@@ -111,31 +112,25 @@ export function useGeneratorTabs({
   })
 
   function onTabKeydown(event, tabId) {
-    const idx = TAB_ORDER.indexOf(tabId)
-    if (idx < 0) return
-    if (event.key === 'ArrowLeft' && idx > 0) {
-      event.preventDefault()
-      activeTab.value = TAB_ORDER[idx - 1]
-    } else if (event.key === 'ArrowRight' && idx < TAB_ORDER.length - 1) {
-      event.preventDefault()
-      activeTab.value = TAB_ORDER[idx + 1]
-    }
+    const group = tools.some(t => t.id === tabId) ? tools : leftTabs
+    const index = group.findIndex(t => t.id === tabId)
+    const next = {
+      ArrowLeft: (index + group.length - 1) % group.length,
+      ArrowRight: (index + 1) % group.length,
+      Home: 0, End: group.length - 1,
+    }[event.key]
+    if (next == null) return
+    event.preventDefault()
+    activeTab.value = group[next].id
+    document.getElementById('left-tab-' + activeTab.value)?.focus()
   }
 
   function resetHybridTabSwitch() {
     hybridTabSwitched = false
   }
 
-  function focusResultsTab() {
-    activeTab.value = 'results'
-  }
-
   function focusStructureTab() {
     activeTab.value = 'structure'
-  }
-
-  function focusCompareTab() {
-    activeTab.value = 'compare'
   }
 
   return {
@@ -148,8 +143,6 @@ export function useGeneratorTabs({
     resultsTabBadgeLabel,
     onTabKeydown,
     resetHybridTabSwitch,
-    focusResultsTab,
     focusStructureTab,
-    focusCompareTab,
   }
 }

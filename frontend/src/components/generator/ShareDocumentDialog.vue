@@ -1,6 +1,6 @@
 <template>
-  <div v-if="open" class="share-dialog-backdrop" @click.self="close">
-    <form class="share-dialog" @submit.prevent="submit">
+  <div v-if="open" class="share-dialog-backdrop" v-dialog-focus="close" @click.self="close">
+    <form class="share-dialog" role="dialog" aria-modal="true" :aria-label="dialogTitle" @submit.prevent="submit">
       <h4 class="share-dialog-title">{{ dialogTitle }}</h4>
 
       <p v-if="documentLabel" class="share-document-label">
@@ -207,6 +207,7 @@ function onRecipientKeydown(event) {
     event.preventDefault()
     pickSuggestion(userMatches.value[highlightedIndex.value])
   } else if (event.key === 'Escape') {
+    event.stopPropagation()
     dropdownOpen.value = false
     highlightedIndex.value = -1
   }
@@ -296,7 +297,7 @@ watch(
 .share-dialog {
   width: min(420px, calc(100vw - 32px));
   padding: 16px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
@@ -349,7 +350,7 @@ watch(
   max-height: 160px;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
@@ -367,19 +368,19 @@ watch(
 
 .share-hint {
   margin: -6px 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .share-ok {
   margin: -6px 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--success, #2d7a3a);
 }
 
 .share-error-inline {
   margin: -6px 0 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--danger);
 }
 

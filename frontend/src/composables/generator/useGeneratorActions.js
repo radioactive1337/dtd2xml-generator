@@ -18,6 +18,9 @@ export function useGeneratorActions({
   xmlText,
   documentRevision,
   xmlDirty,
+  personalRecord,
+  documentName,
+  elements,
   buildInfo,
   validationResult,
   xmlSyncHint,
@@ -30,7 +33,6 @@ export function useGeneratorActions({
   getEditorXmlText,
   setProgrammaticXml,
   addHistoryEntry,
-  focusResultsTab,
 }) {
   const fillStatusMessage = ref('')
   const fillPercent = ref(0)
@@ -42,11 +44,30 @@ export function useGeneratorActions({
   let fillElapsedTimer = null
   let fillAbortController = null
   let inlineValidationTimer = null
+  const validationFailure = ref('')
+  const validationStatus = computed(() => {
+    if (validating.value) return 'Проверяем…'
+    if (validationFailure.value) return 'Сбой проверки'
+    if (validationResult.value?.valid) return 'Соответствует DTD'
+    if (validationResult.value) return 'Ошибки XML'
+    return buildInfo.value ? 'Сгенерировано' : 'Не проверено'
+  })
+  let validationSeq = 0
   let disposed = false
 
   watch([documentRevision, schemaId], () => {
     cancelFill()
+    resetFillProgress()
+    clearTimeout(inlineValidationTimer)
+    validationSeq++
+    validating.value = false
+    validationFailure.value = ''
+    error.value = ''
   }, { flush: 'sync' })
+
+  watch(documentRevision, () => {
+    if (xmlDirty.value && !filling.value && !validating.value) scheduleInlineValidation()
+  })
 
   function documentGuard() {
     const revision = documentRevision.value
@@ -54,8 +75,8 @@ export function useGeneratorActions({
     return () => !disposed && revision === documentRevision.value && schema === schemaId.value
   }
 
-  const canGenerate = computed(() => Boolean(schemaId.value && rootElement.value))
-  const canValidate = computed(() => Boolean(schemaId.value && xmlText.value))
+  const canGenerate = computed(() => Boolean(schemaId.value && elements.value.includes(rootElement.value)))
+  const canValidate = computed(() => Boolean(schemaId.value && xmlText.value.trim()))
 
   const fillElapsedLabel = computed(() => {
     const seconds = fillElapsedSeconds.value
@@ -87,7 +108,7 @@ export function useGeneratorActions({
   }
 
   async function generate() {
-    if (filling.value) return
+    if (filling.value || !canGenerate.value) return
     const current = documentGuard()
     const requestSeq = ++generateRequestSeq
     generating.value = true
@@ -103,80 +124,58 @@ export function useGeneratorActions({
       }
       const result = await generateXml(config)
       if (requestSeq !== generateRequestSeq || !current()) return
-      await setProgrammaticXml(result.xml_text)
+      const applied = setProgrammaticXml(result.xml_text, { origin: 'generated', name: config.root_element })
+      const sameResult = documentGuard()
+      await applied
+      if (!sameResult() || requestSeq !== generateRequestSeq) return
       buildInfo.value = result
       validationResult.value = null
       addHistoryEntry({
         type: 'generate',
         schema_id: schemaId.value,
-        root_element: rootElement.value,
-        mode: mode.value,
+        root_element: config.root_element,
+        mode: config.mode,
         xml_text: result.xml_text,
         node_count: result.node_count,
         warnings: result.warnings || [],
       })
-      if (result.warnings?.length) {
-        focusResultsTab()
-      }
     } catch (e) {
-      if (requestSeq === generateRequestSeq) error.value = e.message
+      if (current() && requestSeq === generateRequestSeq) error.value = e.message
     } finally {
       if (requestSeq === generateRequestSeq) generating.value = false
     }
   }
 
   async function runValidation() {
-    if (!schemaId.value || !xmlText.value) return
-    const current = documentGuard()
-
+    clearTimeout(inlineValidationTimer)
+    if (!canValidate.value || disposed) return
+    const seq = ++validationSeq
+    const sameDocument = documentGuard()
+    const current = () => seq === validationSeq && sameDocument()
     validating.value = true
-    error.value = ''
+    validationResult.value = null
+    validationFailure.value = ''
     try {
       const result = await validateXml(schemaId.value, getEditorXmlText())
       if (!current()) return
-      validationResult.value = result
-      if (validationResult.value?.valid === true) {
-        xmlSyncHint.value = ''
-      } else if (validationResult.value?.valid === false) {
-        focusResultsTab()
+      const failure = result.errors?.find(err => err.message?.startsWith('DTD error:'))
+      if (failure) {
+        validationFailure.value = failure.message
+        return
       }
+      validationResult.value = result
+      if (result.valid) xmlSyncHint.value = ''
     } catch (e) {
-      if (!current()) return
-      error.value = e.message
-      validationResult.value = null
+      if (current()) validationFailure.value = e.message || 'Проверка недоступна'
     } finally {
-      validating.value = false
+      if (current()) validating.value = false
     }
   }
 
   function scheduleInlineValidation() {
-    if (inlineValidationTimer) clearTimeout(inlineValidationTimer)
-    inlineValidationTimer = setTimeout(async () => {
-      inlineValidationTimer = null
-      if (!schemaId.value || !xmlText.value || generating.value || filling.value) return
-      try {
-        const current = documentGuard()
-        const result = await validateXml(schemaId.value, getEditorXmlText())
-        if (!current()) return
-        validationResult.value = result
-        if (result?.valid === true) xmlSyncHint.value = ''
-      } catch {
-        // Inline validation failures are silent — errors show up via manual validate
-      }
-    }, 800)
+    clearTimeout(inlineValidationTimer)
+    if (canValidate.value) inlineValidationTimer = setTimeout(runValidation, 800)
   }
-
-  watch([xmlText, xmlDirty], ([text, dirty]) => {
-    if (!dirty) return
-    if (!text) {
-      if (inlineValidationTimer) {
-        clearTimeout(inlineValidationTimer)
-        inlineValidationTimer = null
-      }
-      return
-    }
-    scheduleInlineValidation()
-  })
 
   async function fill() {
     if (filling.value || generating.value || disposed) return
@@ -230,10 +229,16 @@ export function useGeneratorActions({
       )
       if (!active() || getEditorXmlText() !== input) return
       fillAbortController = null
-      await setProgrammaticXml(result.xml_text)
-      if (disposed || schemaId.value !== request.schema_id || xmlText.value !== result.xml_text) return
+      const applied = setProgrammaticXml(result.xml_text, {
+        origin: 'filled',
+        name: documentName.value || rootElement.value,
+        record: personalRecord.value,
+        dirty: xmlDirty.value || (!!personalRecord.value && result.xml_text !== input),
+      })
       const sameResult = documentGuard()
-      xmlDirty.value = false
+      await applied
+      if (!sameResult()) return
+      clearTimeout(inlineValidationTimer)
       fillProvenance.value = result.provenance || {}
       fillWarnings.value = result.warnings || []
       if (autoValidateAfterFill.value) {
@@ -252,6 +257,7 @@ export function useGeneratorActions({
         validation_valid: validationResult.value?.valid ?? null,
       })
     } catch (e) {
+      if (!current()) return
       if (controller.signal.aborted || e.name === 'AbortError') {
         fillStatusMessage.value = translateFillStep('cancelled')
       } else {
@@ -281,6 +287,9 @@ export function useGeneratorActions({
   }
 
   return {
+    validationStatus,
+    validationFailure,
+    scheduleInlineValidation,
     canGenerate,
     canValidate,
     fillStatusMessage,

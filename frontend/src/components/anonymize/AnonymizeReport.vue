@@ -121,25 +121,12 @@
             Копировать
           </button>
           <button type="button" class="btn-secondary btn-sm" :disabled="ctx.handoffBlocked" @click="openSave">
-            В «Мои документы»
+            Сохранить в библиотеку
           </button>
           <button type="button" class="btn-secondary btn-sm" :disabled="ctx.handoffBlocked" @click="ctx.openInGenerator()">
             Открыть в Генераторе
           </button>
         </div>
-        <form v-if="saveOpen && !ctx.handoffBlocked" class="save" @submit.prevent="submitSave">
-          <label for="anon-save-name">Имя документа</label>
-          <input id="anon-save-name" v-model="saveName" type="text" required />
-          <label for="anon-save-folder">Папка</label>
-          <select id="anon-save-folder" v-model="saveFolder">
-            <option value="">Без группы</option>
-            <option v-for="f in ctx.personalFolders" :key="f" :value="f">{{ f }}</option>
-          </select>
-          <div class="btns">
-            <button type="button" class="btn-secondary btn-sm" @click="saveOpen = false">Отмена</button>
-            <button type="submit" class="btn-primary btn-sm" :disabled="!saveName.trim()">Сохранить</button>
-          </div>
-        </form>
         <p v-if="ctx.actionMessage" class="hint ok-text">{{ ctx.actionMessage }}</p>
         <p class="review">
           Автоматическая анонимизация не гарантирует полноты: просмотрите результат перед использованием в
@@ -151,34 +138,20 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { CONSISTENCY_MODES } from '../../utils/anonymize'
 
 const props = defineProps({ ctx: { type: Object, required: true } })
 defineEmits(['go-to-line', 'open-queue'])
 
-const saveOpen = ref(false)
-const saveName = ref('')
-const saveFolder = ref('')
-
 const report = computed(() => props.ctx.report)
 const consistencyLabel = computed(
   () => CONSISTENCY_MODES.find((m) => m.id === report.value?.consistency)?.label || '',
 )
-watch([report, () => props.ctx.handoffBlocked], () => { saveOpen.value = false })
 
 function openSave() {
-  saveName.value = `${props.ctx.sourceName.replace(/\.xml$/i, '') || report.value?.root_element || 'document'}-anon`
-  saveFolder.value = ''
-  saveOpen.value = true
-}
-
-async function submitSave() {
-  const ok = await props.ctx.saveResultToLibrary({
-    name: saveName.value.trim(),
-    folder: saveFolder.value,
-  })
-  if (ok) saveOpen.value = false
+  const name = props.ctx.sourceName.replace(/\.xml$/i, '') || report.value?.root_element || 'document'
+  props.ctx.saveResultToLibrary({ name: name + '-anon' })
 }
 </script>
 
@@ -254,7 +227,7 @@ h4 {
 
 .plain code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .err {
@@ -340,7 +313,7 @@ h4 {
   padding: 0;
   background: none;
   border: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   text-decoration: underline;
 }

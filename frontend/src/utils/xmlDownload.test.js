@@ -1,3 +1,4 @@
+import { exportEncoding } from './xmlDownload'
 import { expect, it } from 'vitest'
 import { xmlDownloadBlob } from './xmlDownload'
 import { readXmlFileAsText } from './readXmlFile'
@@ -19,4 +20,10 @@ it('preserves new characters by switching the declaration to UTF-8', async () =>
 it('never changes body attributes or processing instructions', async () => {
   const xml = '<?xml-stylesheet encoding="windows-1251"?><doc encoding="windows-1251">Тест</doc>'
   expect(await xmlDownloadBlob(xml).text()).toBe(xml)
+})
+
+it('displays the actual export encoding including UTF-8 fallback', () => {
+  const header = '<?xml version="1.0" encoding="windows-1251"?>'
+  expect(exportEncoding(header + '<a>Я</a>')).toBe('Windows-1251')
+  expect(exportEncoding(header + '<a>漢</a>')).toBe('UTF-8')
 })

@@ -1,7 +1,7 @@
 <template>
   <section class="library-section">
     <div class="library-header">
-      <div class="library-tabs" role="tablist">
+      <div class="library-tabs" role="tablist" aria-label="Библиотека" v-tab-keys>
         <button
           type="button"
           class="library-tab"
@@ -52,14 +52,19 @@
       </span>
     </div>
 
-    <p v-if="libraryError" class="library-error" role="alert">{{ libraryError }}</p>
+    <p v-if="loading" role="status">Загрузка…</p>
+    <p v-else-if="libraryError" class="library-error" role="alert">{{ libraryError }}</p>
 
     <div v-if="activeScope === 'shared'" class="library-pane">
-      <div v-if="syncStatus?.enabled" class="shared-toolbar">
+      <p v-if="!loading && !libraryError && !syncStatus?.enabled" class="library-hint">
+        Эталонная библиотека не настроена. Её подключает администратор. Личные XML доступны в разделе «Мои документы».
+      </p>
+      <div v-if="!loading && syncStatus?.enabled" class="shared-toolbar">
         <button
           type="button"
           class="btn-secondary btn-sm"
-          :disabled="syncing || !canSyncFromGit"
+          v-if="canSyncFromGit"
+          :disabled="syncing"
           @click="onSync"
         >
           {{ syncing ? 'Обновление…' : 'Обновить из Git' }}
@@ -69,17 +74,15 @@
           <span v-if="syncStatus.commit_sha" class="sync-sha">{{ syncStatus.commit_sha }}</span>
         </span>
       </div>
-      <p v-else class="library-hint">Эталонная библиотека не настроена на сервере.</p>
-
-      <div v-if="syncStatus?.enabled && !syncStatus?.configured" class="library-hint">
-        Каталог эталонов пуст. Нажмите «Обновить из Git» для первой загрузки.
-      </div>
+      <p v-if="!loading && !libraryError && syncStatus?.enabled && !sharedCategories.length" class="library-hint">
+        Каталог эталонов пуст.<template v-if="canSyncFromGit"> Нажмите «Обновить из Git» для загрузки.</template>
+      </p>
 
       <div
-        v-if="syncStatus?.enabled && syncStatus?.git_auth_required && !syncStatus?.git_configured"
+        v-if="!loading && syncStatus?.enabled && syncStatus?.git_auth_required && !syncStatus?.git_configured"
         class="library-hint"
       >
-        Для доступа к приватному репозиторию укажите Git-токен в
+        Для синхронизации добавьте личный Git-токен в
         <router-link to="/settings">Настройках</router-link>.
       </div>
 
@@ -131,7 +134,7 @@
           </ul>
         </li>
       </ul>
-      <p v-else-if="searchQuery && !searchFilteredCategories.length" class="library-hint">
+      <p v-else-if="!libraryError && !loading && sharedCategories.length && searchQuery && !searchFilteredCategories.length" class="library-hint">
         По запросу «{{ searchQuery }}» ничего не найдено.
       </p>
     </div>
@@ -142,7 +145,7 @@
           Новая папка
         </button>
       </div>
-      <form v-if="creatingFolder" class="folder-create" @submit.prevent="submitCreateFolder">
+      <form v-if="creatingFolder" class="folder-create" @keydown.esc="cancelCreateFolder" @submit.prevent="submitCreateFolder">
         <input
           v-model="draftFolderName"
           type="text"
@@ -553,11 +556,11 @@ const canDragDocuments = computed(
 )
 
 const showPersonalEmpty = computed(
-  () => !props.loading && !searchQuery.value && !props.personalFolders.length && !props.personalDocuments.length,
+  () => !props.libraryError && !props.loading && !searchQuery.value && !props.personalFolders.length && !props.personalDocuments.length,
 )
 
 const showPersonalSearchEmpty = computed(
-  () => !props.loading && !!searchQuery.value && personalSections.value.length === 0,
+  () => !props.libraryError && !props.loading && !!searchQuery.value && personalSections.value.length === 0,
 )
 
 function folderNameError(name) {
@@ -732,7 +735,7 @@ function onSync() {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: transparent;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   color: var(--text-muted);
 }
@@ -757,7 +760,7 @@ function onSync() {
 }
 
 .sync-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -768,7 +771,7 @@ function onSync() {
 
 .library-hint {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -796,7 +799,7 @@ function onSync() {
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 50%, transparent);
   font-size: 12px;
   cursor: pointer;
@@ -830,7 +833,7 @@ function onSync() {
 
 .category-root {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   font-family: var(--font-mono);
 }
@@ -839,7 +842,7 @@ function onSync() {
   flex-shrink: 0;
   margin-left: auto;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -861,7 +864,7 @@ function onSync() {
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 50%, transparent);
 }
 
@@ -888,7 +891,9 @@ function onSync() {
   background: color-mix(in srgb, var(--surface) 35%, var(--accent) 12%);
 }
 
+.doc-item { flex-wrap: wrap; }
 .doc-info {
+  flex-basis: 110px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -908,14 +913,14 @@ function onSync() {
 }
 
 .doc-shared-badge {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--accent);
 }
 
 .doc-desc {
   max-width: 100%;
   min-width: 0;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -923,7 +928,7 @@ function onSync() {
 }
 
 .doc-schema-hint {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--warning, #b8860b);
 }
 
@@ -934,14 +939,14 @@ function onSync() {
 }
 
 .doc-loading {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   padding: 4px 8px;
 }
 
 .btn-sm {
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .btn-icon {
@@ -973,7 +978,7 @@ function onSync() {
   padding: 5px 8px;
   font-size: 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--surface, #1e1e1e);
   color: var(--text);
 }
@@ -1038,7 +1043,7 @@ function onSync() {
   padding: 5px 28px 5px 24px;
   font-size: 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--surface, #1e1e1e);
   color: var(--text);
   outline: none;
@@ -1074,7 +1079,7 @@ function onSync() {
 }
 
 .library-search-count {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;

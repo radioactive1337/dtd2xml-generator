@@ -3,20 +3,25 @@
     <input
       ref="inputRef"
       type="text"
-      :value="modelValue"
+      :value="query"
+      :aria-label="label || placeholder"
+      :aria-invalid="!!(error || invalid)"
       :placeholder="placeholder"
       class="picker-input"
       :class="{ invalid }"
       autocomplete="off"
       role="combobox"
       :aria-expanded="isOpen"
+      :aria-controls="isOpen ? listId : undefined"
+      :aria-activedescendant="highlightedIndex >= 0 ? listId + '-' + highlightedIndex : undefined"
+      :aria-describedby="error ? listId + '-error' : undefined"
       aria-autocomplete="list"
       @input="onInput"
       @focus="openDropdown"
       @blur="onBlur"
       @keydown="onKeydown"
     />
-    <p v-if="error" class="picker-error">{{ error }}</p>
+    <p v-if="error" :id="listId + '-error'" class="picker-error">{{ error }}</p>
     <DtdDocBlock
       v-else-if="showSelectedDoc && selectedDoc"
       :text="selectedDoc"
@@ -27,6 +32,7 @@
         v-if="isOpen"
         ref="dropdownRef"
         class="picker-dropdown"
+        :id="listId"
         role="listbox"
         :style="dropdownStyle"
         @mousedown.prevent="clearCloseTimer"
@@ -38,6 +44,7 @@
             :key="el"
             class="picker-option"
             :class="{ highlighted: i === highlightedIndex }"
+            :id="listId + '-' + i"
             role="option"
             :aria-selected="i === highlightedIndex"
             @mousedown.prevent="selectElement(el)"
@@ -53,13 +60,15 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount, onDeactivated, useId } from 'vue'
 import { onClickOutside } from '@vueuse/core'
-import { filterElements, resolveElementName } from '../utils/elementFilter'
+import { exactElement, filterElements, resolveElementName } from '../utils/elementFilter'
 import { dtdDocPreview } from '../utils/dtdDoc'
 import DtdDocBlock from './DtdDocBlock.vue'
 
 const props = defineProps({
+  strict: Boolean,
+  label: String,
   modelValue: { type: String, default: '' },
   elements: { type: Array, default: () => [] },
   elementDocs: { type: Object, default: () => ({}) },
@@ -69,8 +78,9 @@ const props = defineProps({
   error: { type: String, default: '' },
 })
 
-const emit = defineEmits(['update:modelValue', 'confirm'])
+const emit = defineEmits(['update:modelValue', 'confirm', 'search'])
 
+const listId = useId()
 const rootRef = ref(null)
 const inputRef = ref(null)
 const dropdownRef = ref(null)
@@ -79,7 +89,11 @@ const highlightedIndex = ref(-1)
 const dropdownStyle = ref({})
 let closeTimer = null
 
-const displayed = computed(() => filterElements(props.elements, props.modelValue))
+const query = ref(props.modelValue)
+const displayed = computed(() => filterElements(props.elements, query.value))
+watch(highlightedIndex, () => {
+  dropdownRef.value?.querySelector('.highlighted')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 const selectedDoc = computed(() => {
   const resolved = resolveElementName(props.modelValue, props.elements)
@@ -97,7 +111,8 @@ function docPreview(name) {
 
 watch(
   () => props.modelValue,
-  () => {
+  (name) => {
+    if (name || !props.strict || !isOpen.value) query.value = name
     highlightedIndex.value = -1
   },
 )
@@ -121,7 +136,7 @@ function closeDropdown() {
 function updateDropdownPosition() {
   const input = inputRef.value
   if (!input) return
-  const rect = input.getBoundingClientRect()
+  const rect = (props.error ? rootRef.value : input).getBoundingClientRect()
   dropdownStyle.value = {
     top: `${rect.bottom + 4}px`,
     left: `${rect.left}px`,
@@ -153,6 +168,8 @@ watch(isOpen, async (open) => {
   }
 })
 
+onDeactivated(closeDropdown)
+
 onBeforeUnmount(() => {
   clearCloseTimer()
   removePositionListeners()
@@ -176,7 +193,9 @@ function onBlur() {
 
 function onInput(event) {
   const value = event.target.value
-  emit('update:modelValue', value)
+  query.value = value
+  emit('search', value)
+  emit('update:modelValue', props.strict ? exactElement(value, props.elements) : value)
   clearCloseTimer()
   isOpen.value = true
   highlightedIndex.value = -1
@@ -185,7 +204,10 @@ function onInput(event) {
 
 function confirmSelection(value) {
   clearCloseTimer()
-  const resolved = resolveElementName(value, props.elements)
+  const resolved = props.strict ? exactElement(value, props.elements) : resolveElementName(value, props.elements)
+  if (props.strict && !resolved) return
+  query.value = resolved
+  emit('search', resolved)
   emit('update:modelValue', resolved)
   emit('confirm', resolved)
   closeDropdown()
@@ -217,7 +239,8 @@ function onKeydown(event) {
     if (isOpen.value && highlightedIndex.value >= 0 && highlightedIndex.value < count) {
       confirmSelection(displayed.value.matches[highlightedIndex.value])
     } else {
-      confirmSelection(props.modelValue)
+      const first = displayed.value.matches[0]
+      confirmSelection(props.strict && query.value.trim() ? exactElement(query.value, props.elements) || first : query.value)
     }
     inputRef.value?.blur()
     return
@@ -258,7 +281,7 @@ function onKeydown(event) {
 }
 
 .picker-error {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--danger);
   margin: 4px 0 0;
 }
@@ -299,7 +322,7 @@ function onKeydown(event) {
 }
 
 .picker-option-doc {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   line-height: 1.35;
   display: -webkit-box;
@@ -321,7 +344,7 @@ function onKeydown(event) {
 }
 
 .picker-counter {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   margin: 0;
   padding: 4px 12px;

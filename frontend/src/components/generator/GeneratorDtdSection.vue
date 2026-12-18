@@ -1,22 +1,16 @@
 <template>
   <div class="dtd-wrapper card">
-    <div class="dtd-collapse-header" @click="$emit('toggle-collapse')">
-      <div class="dtd-header-main">
-        <span class="panel-title">Схема DTD</span>
-        <div v-if="schemaId && collapsed" class="dtd-header-status">
+    <button class="dtd-collapse-header" :aria-expanded="!collapsed" :title="[importSourceLabel, updatedAtLabel].filter(Boolean).join(' · ')" @click="$emit('toggle-collapse')">
+      <span class="dtd-header-main">
+        <span v-if="!collapsed || !schemaId" class="panel-title">Схема DTD</span>
+        <span v-if="schemaId && collapsed" class="dtd-header-status">
           <span class="dtd-header-status-primary">
             ✓ {{ fileName }} · {{ elementCountLabel }}
           </span>
-          <span v-if="importSourceLabel" class="dtd-header-status-line">
-            {{ importSourceLabel }}
-          </span>
-          <span v-if="updatedAtLabel" class="dtd-header-status-line">
-            {{ updatedAtLabel }}
-          </span>
-        </div>
-      </div>
+        </span>
+      </span>
       <span class="collapse-arrow" :class="{ rotated: collapsed }">▼</span>
-    </div>
+    </button>
     <div v-show="!collapsed">
       <DtdUpload
         :can-update="canUpdateDtd"
@@ -63,6 +57,12 @@ const updatedAtLabel = computed(() => {
 <style scoped>
 .dtd-wrapper {
   flex-shrink: 0;
+  max-height: 45%;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 12px;
 }
 
 .dtd-collapse-header {
@@ -71,7 +71,10 @@ const updatedAtLabel = computed(() => {
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
-  padding: 2px 0 8px;
+  padding: 3px 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
   user-select: none;
 }
 
@@ -88,13 +91,12 @@ const updatedAtLabel = computed(() => {
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--success);
   font-weight: 500;
 }
 
-.dtd-header-status-primary,
-.dtd-header-status-line {
+.dtd-header-status-primary {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -111,7 +113,7 @@ const updatedAtLabel = computed(() => {
 .collapse-arrow {
   flex-shrink: 0;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   transition: transform 0.2s ease, color 0.15s;
 }

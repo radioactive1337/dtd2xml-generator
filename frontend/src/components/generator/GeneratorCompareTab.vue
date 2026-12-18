@@ -47,6 +47,7 @@
               {{ aiLoading ? 'ИИ думает…' : 'Объяснить расхождения (ИИ)' }}
             </button>
           </div>
+          <p v-if="!aiAvailable" class="compare-meta">Модель ИИ подключает администратор.</p>
           <p v-if="aiError" class="error-msg">{{ aiError }}</p>
           <div v-if="aiExplanation" class="ai-output">{{ aiExplanation }}</div>
         </section>
@@ -150,7 +151,7 @@
     </template>
 
     <p v-else-if="!compareError" class="compare-placeholder">
-      Нажмите «Проверить уникальность» на панели редактора, чтобы сравнить структуру и значения атрибутов с эталонами.
+      Сравните структуру XML и значения атрибутов с эталонами для того же корневого элемента.
     </p>
   </div>
 </template>
@@ -235,7 +236,7 @@ function toggle(key) {
 }
 
 const aiButtonTitle = computed(() => {
-  if (!props.aiAvailable) return 'LLM не настроен в подключениях'
+  if (!props.aiAvailable) return 'Модель ИИ подключает администратор'
   if (!props.hasUniquePaths) return 'Нет уникальных путей для объяснения'
   return 'Отправить отчёт в ИИ для объяснения'
 })
@@ -289,7 +290,7 @@ function plural(n, one, few, many) {
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   font-size: 13px;
   font-weight: 500;
   border: 1px solid transparent;
@@ -380,9 +381,9 @@ function plural(n, one, few, many) {
   flex-shrink: 0;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 50%, transparent);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -393,7 +394,7 @@ function plural(n, one, few, many) {
 }
 
 .toggle-caret {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
 }
 
@@ -413,7 +414,7 @@ function plural(n, one, few, many) {
 
 .child-item .path-text--plain {
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .path-link {
@@ -424,7 +425,7 @@ function plural(n, one, few, many) {
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 50%, transparent);
   cursor: pointer;
   text-align: left;
@@ -448,7 +449,7 @@ function plural(n, one, few, many) {
 }
 
 .path-line {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -468,7 +469,7 @@ function plural(n, one, few, many) {
 
 .value-card {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 45%, transparent);
   overflow: hidden;
 }
@@ -517,7 +518,7 @@ function plural(n, one, few, many) {
 .value-label {
   display: block;
   margin-bottom: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -534,7 +535,7 @@ function plural(n, one, few, many) {
 
 .value-chip {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text);
   padding: 2px 6px;
   border: 1px solid var(--border);
@@ -566,7 +567,7 @@ function plural(n, one, few, many) {
   white-space: pre-wrap;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--surface) 50%, transparent);
 }
 
@@ -578,6 +579,6 @@ function plural(n, one, few, many) {
 
 .btn-sm {
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 </style>

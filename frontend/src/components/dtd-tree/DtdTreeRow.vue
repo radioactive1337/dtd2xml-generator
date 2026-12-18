@@ -4,7 +4,7 @@
     :class="{ 'search-highlight': highlightedPath === item.path }"
   >
     <span class="indent" :style="{ width: `${item.depth * 20}px` }" />
-    <button v-if="item.hasChildren" class="expand-btn" @click="$emit('toggle-expand', item)">
+    <button v-if="item.hasChildren" class="expand-btn" :aria-expanded="item.expanded" :aria-label="(item.expanded ? 'Свернуть ' : 'Развернуть ') + item.displayName" @click="$emit('toggle-expand', item)">
       {{ item.expanded ? '▼' : '▶' }}
     </button>
     <span v-else class="expand-spacer" />
@@ -15,6 +15,8 @@
       :disabled="item.locked"
       :aria-checked="item.checked"
       role="checkbox"
+      :aria-label="item.displayName"
+      :title="item.locked ? 'Обязательный элемент DTD' : item.displayName"
       @click="$emit('toggle-check', item.path)"
     />
     <DocTooltip v-if="nodeDoc" :text="nodeDoc" class="node-name-wrap">
@@ -91,7 +93,7 @@ const nodeDoc = computed(() => {
   width: 20px;
   min-width: 20px;
   height: 20px;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -120,7 +122,7 @@ const nodeDoc = computed(() => {
 }
 
 .tree-checkbox.checked {
-  background: var(--accent);
+  background: var(--primary);
   border-color: var(--accent);
 }
 

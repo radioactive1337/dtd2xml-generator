@@ -1,225 +1,272 @@
 <template>
-  <div class="generator" ref="generatorRef">
-    <div class="generator-left" :style="{ width: leftWidth + 'px' }">
-      <GeneratorDtdSection
-        :can-update-dtd="isAdmin"
-        :schema-id="schemaId"
-        :collapsed="dtdCollapsed"
-        :file-name="dtdMeta.fileName"
-        :element-count="dtdMeta.elementCount"
-        :element-count-label="elementCountLabel"
-        :import-source="dtdMeta.importSource"
-        :updated-at="dtdMeta.updatedAt"
-        :source-type="dtdMeta.sourceType"
-        @toggle-collapse="dtdCollapsed = !dtdCollapsed"
-        @uploaded="onDtdUploaded"
-      />
+  <div class="workspace">
+    <PaneSwitch v-if="narrow" v-model="showXml" />
+    <div class="generator" ref="generatorRef">
+      <div v-show="leftVisible" class="generator-left" :style="{ width: leftWidth + 'px' }">
+        <GeneratorDtdSection
+          :can-update-dtd="isAdmin"
+          :schema-id="schemaId"
+          :collapsed="dtdCollapsed"
+          :file-name="dtdMeta.fileName"
+          :element-count="dtdMeta.elementCount"
+          :element-count-label="elementCountLabel"
+          :import-source="dtdMeta.importSource"
+          :updated-at="dtdMeta.updatedAt"
+          :source-type="dtdMeta.sourceType"
+          @toggle-collapse="dtdCollapsed = !dtdCollapsed"
+          @uploaded="onDtdUploaded"
+        />
 
-      <GeneratorLeftTabs
-        v-if="schemaId"
-        :tabs="leftTabs"
-        :active-tab="activeTab"
-        :show-data-badge="showDataBadge"
-        :data-tab-badge-label="dataTabBadgeLabel"
-        :results-tab-badge="resultsTabBadge"
-        :results-tab-badge-label="resultsTabBadgeLabel"
-        @update:active-tab="activeTab = $event"
-        @tab-keydown="onTabKeydown"
-      />
+        <GeneratorLeftTabs
+          :tabs="leftTabs"
+          :active-tab="activeTab"
+          :show-data-badge="showDataBadge"
+          :data-tab-badge-label="dataTabBadgeLabel"
+          :results-tab-badge="validationFailure ? 'error' : resultsTabBadge"
+          :error-count="errorCount"
+          :results-tab-badge-label="validationFailure || (errorCount ? formatErrors(errorCount) : resultsTabBadgeLabel)"
+          @update:active-tab="activeTab = $event"
+          @tab-keydown="onTabKeydown"
+        />
 
-      <div v-if="schemaId" class="card controls left-panel-body">
-        <div
-          class="left-tab-content"
-          role="tabpanel"
-          :aria-labelledby="`left-tab-${activeTab}`"
-        >
-          <GeneratorStructureTab
-            v-show="activeTab === 'structure'"
-            ref="structureTabRef"
-            :schema-id="schemaId"
-            :elements="elements"
-            :element-docs="elementDocs"
-            v-model:root-element="rootElement"
-            v-model:mode="mode"
-            v-model:repeat-count="repeatCount"
-            v-model:repeat-overrides="repeatOverrides"
-            :repeatable-paths="repeatablePaths"
-            v-model:custom-paths="customPaths"
-          />
+        <div class="card controls left-panel-body">
+          <div
+            class="left-tab-content"
+            role="tabpanel"
+            :aria-labelledby="`left-tab-${activeTab}`"
+          >
+            <p v-if="!schemaId && leftTabs.some(t => t.id === activeTab)" class="error-msg">
+              Схема DTD недоступна. {{ isAdmin ? 'Загрузите схему выше.' : 'Обратитесь к администратору.' }}
+            </p>
+            <GeneratorStructureTab
+              :key="structureKey"
+              v-if="schemaId"
+              v-show="activeTab === 'structure'"
+              ref="structureTabRef"
+              :schema-id="schemaId"
+              :elements="elements"
+              :element-docs="elementDocs"
+              v-model:root-element="rootElement"
+              v-model:mode="mode"
+              v-model:repeat-count="repeatCount"
+              v-model:repeat-overrides="repeatOverrides"
+              :repeatable-paths="repeatablePaths"
+              v-model:custom-paths="customPaths"
+            />
 
-          <GeneratorDataTab
-            v-show="activeTab === 'data'"
-            v-model:fill-strategy="fillStrategy"
-            v-model:llm-alias="llmAlias"
-            :llm-aliases="llmAliases"
-            :default-llm-alias="defaultLlmAlias"
-            v-model:auto-validate-after-fill="autoValidateAfterFill"
-            v-model:preserve-filled="preserveFilled"
-            v-model:mapping-preset-name="mappingPresetName"
-            v-model:selected-mapping-preset-names="selectedMappingPresetNames"
-            :is-hybrid-strategy="isHybridStrategy"
-            :mapping-presets="mappingPresets"
-            :preset-dropdown-label="presetDropdownLabel"
-            :sql-mappings="sqlMappings"
-            :mapping-preview="mappingPreview"
-            :mapping-validation="mappingValidation"
-            :fill-provenance="fillProvenance"
-            :fill-warnings="fillWarnings"
-            @go-to-fill-warning="goToFillWarning"
-            @save-mapping-preset="saveMappingPreset"
-            @open-mapping-wizard="openMappingWizard"
-            @remove-mapping="removeMapping"
-            @delete-mapping-preset="deleteMappingPreset"
-            @remove-selected-preset="removeSelectedPreset"
-          />
+            <GeneratorDataTab
+              v-show="activeTab === 'data'"
+              v-model:fill-strategy="fillStrategy"
+              v-model:llm-alias="llmAlias"
+              :llm-aliases="llmAliases"
+              :default-llm-alias="defaultLlmAlias"
+              v-model:auto-validate-after-fill="autoValidateAfterFill"
+              v-model:preserve-filled="preserveFilled"
+              v-model:mapping-preset-name="mappingPresetName"
+              v-model:selected-mapping-preset-names="selectedMappingPresetNames"
+              :is-hybrid-strategy="isHybridStrategy"
+              :mapping-presets="mappingPresets"
+              :preset-dropdown-label="presetDropdownLabel"
+              :sql-mappings="sqlMappings"
+              :mapping-preview="mappingPreview"
+              :mapping-validation="mappingValidation"
+              :fill-provenance="fillProvenance"
+              :fill-warnings="fillWarnings"
+              @go-to-fill-warning="reveal(goToFillWarning, $event)"
+              @save-mapping-preset="saveMappingPreset"
+              @open-mapping-wizard="openMappingWizard"
+              @remove-mapping="removeMapping"
+              @delete-mapping-preset="deleteMappingPreset"
+              @remove-selected-preset="removeSelectedPreset"
+            />
 
-          <GeneratorResultsTab
-            v-show="activeTab === 'results'"
-            :validation-result="validationResult"
+            <GeneratorResultsTab
+              v-show="activeTab === 'results'"
+              :validation-result="validationResult"
+              :build-info="buildInfo"
+              :xml-sync-hint="xmlSyncHint"
+              :validation-status="validationStatus"
+              :validation-failure="validationFailure"
+              @go-to-error="reveal(goToValidationError, $event)"
+            />
+
+            <GeneratorHistoryTab
+              v-show="activeTab === 'history'"
+              :history="generationHistory"
+              :max-entries="historyMaxEntries"
+              @restore="restoreFromHistory"
+              @remove="removeHistoryEntry"
+              @clear-history="clearGenerationHistory"
+            />
+
+            <GeneratorCompareTab
+              v-show="activeTab === 'compare'"
+              :report="compareReport"
+              :compare-error="compareError"
+              :has-unique-paths="hasUniquePaths"
+              :ai-available="llmAliases.length > 0"
+              :ai-explanation="aiExplanation"
+              :ai-loading="aiLoading"
+              :ai-error="aiError"
+              @run-explain="runExplain"
+              @go-to-path="reveal(goToComparePath, $event)"
+            />
+
+            <GeneratorLibraryTab
+              v-show="activeTab === 'library'"
+              v-model:library-active-scope="libraryActiveScope"
+              :shared-categories="sharedCategories"
+              :personal-documents="personalDocuments"
+              :personal-folders="personalFolders"
+              :sync-status="syncStatus"
+              :library-syncing="librarySyncing"
+              :library-loading="libraryLoading"
+              :library-error="libraryError"
+              :category-documents="categoryDocuments"
+              :loading-category="loadingCategory"
+              :elements="elements"
+              :element-docs="elementDocs"
+              :root-element="rootElement"
+              :schema-id="schemaId"
+              @library-sync="handleLibrarySync"
+              @library-expand-category="handleLibraryExpandCategory"
+              @library-open-shared="handleLibraryOpenShared"
+              @library-open-personal="handleLibraryOpenPersonal"
+              @library-share-personal="openSharePersonalDialog"
+              @library-delete-personal="handleLibraryDeletePersonal"
+              @library-create-folder="handleCreatePersonalFolder"
+              @library-rename-folder="handleRenamePersonalFolder"
+              @library-delete-folder="handleDeletePersonalFolder"
+              @library-move-personal="handleMovePersonalDocument"
+            />
+          </div>
+
+          <GeneratorActionFooter
+            :active-tab="activeTab"
+            :comparing="comparing"
             :build-info="buildInfo"
-            :xml-sync-hint="xmlSyncHint"
-            :history="generationHistory"
-            :max-entries="historyMaxEntries"
-            @go-to-error="goToValidationError"
-            @restore="restoreFromHistory"
-            @remove="removeHistoryEntry"
-            @clear-history="clearGenerationHistory"
-          />
-
-          <GeneratorCompareTab
-            v-show="activeTab === 'compare'"
-            :report="compareReport"
-            :compare-error="compareError"
-            :has-unique-paths="hasUniquePaths"
-            :ai-available="llmAliases.length > 0"
-            :ai-explanation="aiExplanation"
-            :ai-loading="aiLoading"
-            :ai-error="aiError"
-            @run-explain="runExplain"
-            @go-to-path="goToComparePath"
-          />
-
-          <GeneratorLibraryTab
-            v-show="activeTab === 'library'"
-            v-model:library-active-scope="libraryActiveScope"
-            :shared-categories="sharedCategories"
-            :personal-documents="personalDocuments"
-            :personal-folders="personalFolders"
-            :sync-status="syncStatus"
-            :library-syncing="librarySyncing"
-            :library-loading="libraryLoading"
-            :library-error="libraryError"
-            :category-documents="categoryDocuments"
-            :loading-category="loadingCategory"
-            :elements="elements"
-            :element-docs="elementDocs"
-            :root-element="rootElement"
-            :schema-id="schemaId"
-            @library-sync="handleLibrarySync"
-            @library-expand-category="handleLibraryExpandCategory"
-            @library-open-shared="handleLibraryOpenShared"
-            @library-open-personal="handleLibraryOpenPersonal"
-            @library-share-personal="openSharePersonalDialog"
-            @library-delete-personal="handleLibraryDeletePersonal"
-            @library-create-folder="handleCreatePersonalFolder"
-            @library-rename-folder="handleRenamePersonalFolder"
-            @library-delete-folder="handleDeletePersonalFolder"
-            @library-move-personal="handleMovePersonalDocument"
+            :filled="source === 'filled'"
+            :fill-warnings="fillWarnings"
+            :can-generate="canGenerate"
+            :has-schema="!!schemaId"
+            @compare="runCompare"
+            @navigate="activeTab = $event"
+            :generating="generating"
+            :xml-text="xmlText"
+            :filling="filling"
+            :has-mapping-blockers="hasMappingBlockers || hasLlmBlocker"
+            :can-validate="canValidate"
+            :validating="validating"
+            :fill-status-message="fillStatusMessage"
+            :fill-percent="fillPercent"
+            :fill-elapsed-label="fillElapsedLabel"
+            :error="error"
+            @generate="generate"
+            @fill="fill"
+            @cancel-fill="cancelFill"
+            @validate="validate"
           />
         </div>
 
-        <GeneratorActionFooter
+        <GeneratorLeftTabs
+          tools
+          :tabs="tools"
           :active-tab="activeTab"
-          :can-generate="canGenerate"
-          :generating="generating"
-          :xml-text="xmlText"
-          :filling="filling"
-          :has-mapping-blockers="hasMappingBlockers || hasLlmBlocker"
-          :can-validate="canValidate"
-          :validating="validating"
-          :fill-status-message="fillStatusMessage"
-          :fill-percent="fillPercent"
-          :fill-elapsed-label="fillElapsedLabel"
-          :error="error"
-          @generate="generate"
-          @fill="fill"
-          @cancel-fill="cancelFill"
-          @validate="validate"
+          @update:active-tab="activeTab = $event"
+          @tab-keydown="onTabKeydown"
+        />
+
+        <MappingWizard
+          :open="wizardOpen"
+          :initial-mapping="wizardInitialMapping"
+          :schema-id="schemaId"
+          :xml-text="liveXmlText || xmlText"
+          :elements="elements"
+          :element-docs="elementDocs"
+          :element-attribute-docs="elementAttributeDocs"
+          :element-attributes="elementAttributes"
+          :db-aliases="dbAliases"
+          :llm-alias="llmAlias"
+          :available-paths="availableElementPaths"
+          @close="onWizardClose"
+          @finish="onWizardFinish"
         />
       </div>
 
-      <MappingWizard
-        :open="wizardOpen"
-        :initial-mapping="wizardInitialMapping"
-        :schema-id="schemaId"
-        :xml-text="liveXmlText || xmlText"
-        :elements="elements"
-        :element-docs="elementDocs"
-        :element-attribute-docs="elementAttributeDocs"
-        :element-attributes="elementAttributes"
-        :db-aliases="dbAliases"
-        :llm-alias="llmAlias"
-        :available-paths="availableElementPaths"
-        @close="onWizardClose"
-        @finish="onWizardFinish"
+      <div v-show="leftVisible && !narrow" class="col-divider" @mousedown.prevent="startHResize" title="Потяните для изменения ширины" />
+
+      <div v-show="rightVisible" class="generator-right">
+        <XmlEditor
+          ref="xmlEditorRef"
+          :model-value="xmlText"
+          :filename="filename"
+          :dirty="xmlDirty"
+          :narrow="narrow"
+          @cursor="cursor = $event"
+          @toggle-panel="togglePanel"
+          :validation-errors="validationResult?.valid === false ? validationResult.errors : []"
+          :can-save="canSaveLibraryDocument && !saving"
+          :unique-ranges="uniqueRanges"
+          :git-push-enabled="gitPushEnabled"
+          :root-element="rootElement"
+          :git-push-submitting="gitPushSubmitting"
+          :git-push-message="gitPushMessage"
+          :git-push-error="gitPushError"
+          :git-push-warnings="gitPushWarnings"
+          :git-push-warning-count="gitPushWarningCount"
+          @content-change="onEditorContentChange"
+          @clear="onEditorClear"
+          @import="onXmlFileImported"
+          @document-paste="onDocumentPaste"
+          @save="handleLibrarySave"
+          @share="openShareInlineDialog"
+          @push-to-git="handleGitPush"
+          @push-dialog-open="resetGitPushFeedback"
+          @push-dialog-close="resetGitPushFeedback"
+        />
+      </div>
+
+      <ShareDocumentDialog
+        :open="shareDialogOpen"
+        :document-label="shareDialogMode === 'personal' ? shareDialogDocumentName : ''"
+        :require-document-name="shareDialogMode === 'inline'"
+        :default-document-name="rootElement || 'document'"
+        :submitting="shareDialogSubmitting"
+        :error-message="shareDialogError"
+        @close="closeShareDialog"
+        @submit="handleShareSubmit"
       />
     </div>
-
-    <div class="col-divider" @mousedown.prevent="startHResize" title="Потяните для изменения ширины" />
-
-    <div class="generator-right">
-      <XmlEditor
-        ref="xmlEditorRef"
-        :model-value="xmlText"
-        :filename="`${rootElement || 'generated'}.xml`"
-        :validation-errors="validationResult?.valid === false ? validationResult.errors : []"
-        :can-save="canSaveLibraryDocument"
-        :folders="personalFolders"
-        :unique-ranges="uniqueRanges"
-        :git-push-enabled="gitPushEnabled"
-        :root-element="rootElement"
-        :git-push-submitting="gitPushSubmitting"
-        :git-push-message="gitPushMessage"
-        :git-push-error="gitPushError"
-        :git-push-warnings="gitPushWarnings"
-        :git-push-warning-count="gitPushWarningCount"
-        :show-compare-button="!!schemaId"
-        :comparing="comparing"
-        @content-change="onEditorContentChange"
-        @clear="onEditorClear"
-        @import="onXmlFileImported"
-        @document-paste="onDocumentPaste"
-        @save="handleLibrarySave"
-        @share="openShareInlineDialog"
-        @push-to-git="handleGitPush"
-        @push-dialog-open="resetGitPushFeedback"
-        @push-dialog-close="resetGitPushFeedback"
-        @run-compare="runCompareAndFocusTab"
-      />
-    </div>
-
-    <ShareDocumentDialog
-      :open="shareDialogOpen"
-      :document-label="shareDialogMode === 'personal' ? shareDialogDocumentName : ''"
-      :require-document-name="shareDialogMode === 'inline'"
-      :default-document-name="rootElement || 'document'"
-      :submitting="shareDialogSubmitting"
-      :error-message="shareDialogError"
-      @close="closeShareDialog"
-      @submit="handleShareSubmit"
-    />
+    <footer class="status-bar">
+      <button :disabled="!schemaId" :title="validationFailure || 'Открыть проверку'" @click="showResults">
+        <span aria-live="polite" :class="{ invalid: validationFailure || validationResult?.valid === false, valid: validationResult?.valid }">
+          {{ schemaId ? 'DTD · ' + validationStatus : 'DTD не загружена' }}
+        </span>
+      </button>
+      <span class="spacer" />
+      <span v-if="buildInfo?.node_count">{{ formatNodes(buildInfo.node_count) }}</span>
+      <span v-if="xmlText">{{ lineCount }}</span>
+      <span v-if="rightVisible">Стр. {{ cursor.lineNumber }}, ст. {{ cursor.column }}</span>
+      <span>{{ encoding }}</span>
+    </footer>
   </div>
 </template>
 
 <script setup>
 defineOptions({ name: 'GeneratorView' })
 
+import { computed, nextTick, onActivated, onDeactivated, onBeforeUnmount, ref } from 'vue'
+import { formatNodes, formatCount, formatErrors } from '../utils/ruPlural'
+import { exportEncoding } from '../utils/xmlDownload'
+import PaneSwitch from '../components/PaneSwitch.vue'
 import XmlEditor from '../components/XmlEditor.vue'
 import MappingWizard from '../components/MappingWizard.vue'
 import GeneratorDtdSection from '../components/generator/GeneratorDtdSection.vue'
 import GeneratorLeftTabs from '../components/generator/GeneratorLeftTabs.vue'
 import GeneratorStructureTab from '../components/generator/GeneratorStructureTab.vue'
 import GeneratorDataTab from '../components/generator/GeneratorDataTab.vue'
+import GeneratorHistoryTab from '../components/generator/GeneratorHistoryTab.vue'
+import { tools } from '../composables/generator/useGeneratorTabs'
 import GeneratorResultsTab from '../components/generator/GeneratorResultsTab.vue'
 import GeneratorCompareTab from '../components/generator/GeneratorCompareTab.vue'
 import GeneratorLibraryTab from '../components/generator/GeneratorLibraryTab.vue'
@@ -234,7 +281,8 @@ const {
   generatorRef,
   structureTabRef,
   xmlEditorRef,
-  leftWidth,
+  xmlDirty, documentName, validationStatus, validationFailure, saving,
+  leftWidth, narrow, showXml, leftVisible, rightVisible, togglePanel,
   dtdCollapsed,
   startHResize,
   leftTabs,
@@ -365,16 +413,68 @@ const {
   runCompare,
   runExplain,
   goToComparePath,
-  focusCompareTab,
+  source, structureKey,
 } = useGenerator()
 
-function runCompareAndFocusTab() {
-  focusCompareTab()
-  runCompare()
+const errorCount = computed(() => validationResult.value?.errors?.length || 0)
+async function reveal(goTo, target) {
+  showXml.value = true
+  await nextTick()
+  goTo(target)
 }
+
+const cursor = ref({ lineNumber: 1, column: 1 })
+const filename = computed(() => {
+  const name = documentName.value || (xmlText.value && rootElement.value) || 'Без имени'
+  return /\.xml$/i.test(name) ? name : name + '.xml'
+})
+const encoding = computed(() => exportEncoding(xmlText.value))
+const lineCount = computed(() => formatCount(xmlText.value.split(/\r\n?|\n/).length, 'строка', 'строки', 'строк'))
+
+function showResults() {
+  if (!leftVisible.value) togglePanel()
+  activeTab.value = 'results'
+}
+
+function shortcut(event) {
+  if (!event.ctrlKey || event.altKey || event.isComposing || event.defaultPrevented) return
+  const save = event.code === 'KeyS'
+  if (!save && (event.code !== 'KeyB' || event.shiftKey)) return
+  if (document.querySelector('dialog[open], [aria-modal=true], .share-dialog-backdrop, .save-dialog-backdrop, .modal-overlay, .monaco-editor .find-widget.visible')) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat) return
+  if (save) xmlEditorRef.value?.save(event.shiftKey)
+  else togglePanel()
+}
+
+function removeShortcut() {
+  window.removeEventListener('keydown', shortcut, true)
+}
+onActivated(() => window.addEventListener('keydown', shortcut, true))
+onDeactivated(removeShortcut)
+onBeforeUnmount(removeShortcut)
 </script>
 
 <style scoped>
+.status-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  padding: 3px 10px;
+  flex: none;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.status-bar .spacer { flex: 1; }
+.status-bar button { background: transparent; padding: 1px 2px; color: inherit; font: inherit; }
+.status-bar button:hover { background: var(--border); }
+.status-bar .valid { color: var(--success); }
+.status-bar .invalid { color: var(--danger); }
 .generator {
   display: flex;
   align-items: stretch;
@@ -389,7 +489,8 @@ function runCompareAndFocusTab() {
   flex-direction: column;
   gap: 0;
   flex-shrink: 0;
-  min-width: 490px;
+  min-width: 0;
+  background: var(--surface);
   height: 100%;
   overflow: hidden;
 }
@@ -402,20 +503,24 @@ function runCompareAndFocusTab() {
   overflow: hidden;
   margin-top: 0;
   container-type: inline-size;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .left-tab-content {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow-x: hidden;
+  padding: 10px;
+  overflow-x: auto;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
 
 .col-divider {
-  width: 8px;
+  width: 5px;
   align-self: stretch;
   cursor: col-resize;
   position: relative;
@@ -428,7 +533,7 @@ function runCompareAndFocusTab() {
   left: 50%;
   top: 0;
   bottom: 0;
-  width: 2px;
+  width: 1px;
   transform: translateX(-50%);
   background: var(--border);
   border-radius: 2px;
@@ -454,7 +559,7 @@ function runCompareAndFocusTab() {
   margin-top: 0;
 }
 
-@media (max-width: 900px) {
+@media (width < 900px) {
   .generator {
     flex-direction: column;
   }

@@ -25,6 +25,9 @@ export function useGeneratorXml({
 }) {
   const xmlText = ref('')
   const documentRevision = ref(0)
+  const source = ref('empty')
+  const documentName = ref('')
+  const personalRecord = ref(null)
   const xmlDirty = ref(false)
   const liveXmlText = ref('')
   const buildInfo = ref(null)
@@ -32,7 +35,7 @@ export function useGeneratorXml({
   const xmlSyncHint = ref('')
   const xmlEditorRef = ref(null)
 
-  let ignoreNextXmlWatch = false
+  watch([schemaId, documentRevision], clearGenerationState, { flush: 'sync' })
   let skipModeSync = false
   let treeSyncTimer = null
   let lastSyncedPathsKey = ''
@@ -77,21 +80,30 @@ export function useGeneratorXml({
     return xmlEditorRef.value?.getValue?.() ?? xmlText.value
   }
 
-  async function setProgrammaticXml(text, { dirty = false } = {}) {
+  async function setProgrammaticXml(text, { dirty = false, origin = 'empty', name = '', record = null } = {}) {
     documentRevision.value++
-    ignoreNextXmlWatch = true
-    const xml = text || ''
-    liveXmlText.value = xml
-    xmlText.value = xml
+    source.value = origin
+    documentName.value = name
+    personalRecord.value = record
+    liveXmlText.value = xmlText.value = text || ''
     xmlDirty.value = dirty
+    xmlEditorRef.value?.setValue?.(xmlText.value)
     await nextTick()
-    xmlEditorRef.value?.setValue?.(xml)
-    ignoreNextXmlWatch = false
+  }
+
+  function markSaved(revision, record) {
+    if (revision !== documentRevision.value) return false
+    source.value = 'personal'
+    personalRecord.value = record
+    documentName.value = record.name
+    xmlDirty.value = false
+    return true
   }
 
   function onEditorContentChange(text) {
-    if (ignoreNextXmlWatch) return
+    if (text === xmlText.value) return
     documentRevision.value++
+    if (source.value === 'empty') source.value = 'manual'
     liveXmlText.value = text || ''
     xmlText.value = text || ''
     xmlDirty.value = true
@@ -132,23 +144,17 @@ export function useGeneratorXml({
     }
   }
 
-  async function onXmlFileImported({ text }) {
+  async function onXmlFileImported({ text, fileName }) {
     validationResult.value = null
     buildInfo.value = null
-    await setProgrammaticXml(text, { dirty: true })
+    await setProgrammaticXml(text, { origin: 'import', name: fileName })
     if (schemaId.value) {
       await syncFromPastedXml(text)
     }
   }
 
   async function onDocumentPaste(text) {
-    documentRevision.value++
-    // Full-document paste already updated the editor; only sync tree/root.
-    validationResult.value = null
-    buildInfo.value = null
-    xmlDirty.value = true
-    liveXmlText.value = text || ''
-    xmlText.value = text || ''
+    onEditorContentChange(text)
     if (schemaId.value) {
       await syncFromPastedXml(text)
     }
@@ -241,15 +247,9 @@ export function useGeneratorXml({
 
   async function restoreFromHistory(entry, clearError) {
     if (!entry?.xml_text) return
-    validationResult.value =
-      entry.validation_valid === true ? { valid: true, errors: [] } : null
-    buildInfo.value =
-      entry.node_count != null
-        ? { node_count: entry.node_count, warnings: entry.warnings || [] }
-        : null
-    xmlSyncHint.value = ''
     if (clearError) clearError.value = ''
-    await setProgrammaticXml(entry.xml_text, { dirty: true })
+    await setProgrammaticXml(entry.xml_text, { origin: 'history', name: entry.root_element })
+    if (schemaId.value) await syncFromPastedXml(entry.xml_text)
   }
 
   function clearGenerationState() {
@@ -274,6 +274,10 @@ export function useGeneratorXml({
 
   return {
     xmlText,
+    source,
+    documentName,
+    personalRecord,
+    markSaved,
     documentRevision,
     xmlDirty,
     liveXmlText,

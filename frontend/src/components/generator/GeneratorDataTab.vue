@@ -1,19 +1,19 @@
 <template>
   <div class="tab-pane">
     <div class="field">
-      <label>Стратегия заполнения</label>
-      <select :value="fillStrategy" @change="$emit('update:fillStrategy', $event.target.value)">
-        <option value="ai">AI</option>
-        <option value="db_ai">БД + AI</option>
-        <option value="git_ai">Git AI</option>
-        <option value="git_ai_db">Git AI + БД</option>
+      <label for="strategy">Стратегия заполнения</label>
+      <select id="strategy" :value="fillStrategy" @change="$emit('update:fillStrategy', $event.target.value)">
+        <option value="ai">ИИ</option>
+        <option value="db_ai">БД + ИИ</option>
+        <option value="git_ai">Git ИИ</option>
+        <option value="git_ai_db">Git ИИ + БД</option>
       </select>
     </div>
 
-    <div v-if="usesLlmStrategy && llmAliases.length > 1" class="field">
-      <label>Алиас LLM</label>
+    <div v-if="usesLlmStrategy && llmAliases.length" class="field">
+      <label for="llm">Модель ИИ</label>
       <select
-        :value="llmAlias"
+        id="llm" :value="llmAlias"
         @change="$emit('update:llmAlias', $event.target.value)"
       >
         <option v-for="alias in llmAliases" :key="alias" :value="alias">
@@ -21,11 +21,11 @@
         </option>
       </select>
       <p class="llm-alias-hint">
-        Используется для AI-заполнения и автосопоставления полей в мастере маппинга.
+        Используется для заполнения и автосопоставления полей в мастере маппинга.
       </p>
     </div>
     <p v-else-if="usesLlmStrategy && !llmAliases.length" class="llm-alias-hint llm-alias-hint--warn">
-      Алиасы LLM не настроены — их задаёт администратор.
+      Модель ИИ не настроена. Её подключает администратор.
     </p>
 
     <div class="fill-options">
@@ -100,10 +100,10 @@
             >
               Сохранить
             </button>
-            <div ref="presetDropdownRef" class="preset-dropdown">
+            <div ref="presetDropdownRef" class="preset-dropdown" @keydown.esc="presetDropdownOpen = false; presetDropdownRef.querySelector('button').focus()">
               <button
                 type="button"
-                class="preset-dropdown-trigger"
+                class="preset-dropdown-trigger" :aria-expanded="presetDropdownOpen"
                 @click.stop="presetDropdownOpen = !presetDropdownOpen"
               >
                 {{ presetDropdownLabel }}
@@ -133,14 +133,14 @@
                   </span>
                   <button
                     class="btn-icon-action"
-                    title="Поделиться"
+                    aria-label="Поделиться" title="Поделиться"
                     @click.prevent="openShareDialog(p.name)"
                   >
                     ↗
                   </button>
                   <button
                     class="btn-icon-remove"
-                    title="Удалить пресет"
+                    aria-label="Удалить пресет" title="Удалить пресет"
                     @click.prevent="$emit('delete-mapping-preset', p.name)"
                   >
                     ×
@@ -159,7 +159,7 @@
             {{ name }}
             <button
               class="preset-chip-remove"
-              title="Убрать пресет"
+              aria-label="Убрать пресет" title="Убрать пресет"
               @click="$emit('remove-selected-preset', name)"
             >
               ×
@@ -184,7 +184,7 @@
           </div>
           <div class="mapping-header-right">
             <button class="btn-mapping-edit" @click="$emit('open-mapping-wizard', mi)">Изменить</button>
-            <button class="btn-icon-remove" @click="$emit('remove-mapping', mi)" title="Удалить маппинг">×</button>
+            <button class="btn-icon-remove" @click="$emit('remove-mapping', mi)" aria-label="Удалить маппинг" title="Удалить маппинг">×</button>
           </div>
         </div>
 
@@ -265,8 +265,8 @@ const usesLlmStrategy = computed(() => usesLlmFill(props.fillStrategy))
 
 const dbStageHint = computed(() =>
   props.fillStrategy === FILL_STRATEGIES.GIT_AI_DB
-    ? 'Сначала БД, затем Git AI, затем AI'
-    : 'Сначала БД, затем AI',
+    ? 'Сначала БД, затем Git ИИ, затем ИИ'
+    : 'Сначала БД, затем ИИ',
 )
 
 const provenanceEntries = computed(() => Object.entries(props.fillProvenance || {}))
@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
 }
 
 .llm-alias-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   margin: 0;
 }
@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
 
 .fill-options-hint {
   margin: -2px 0 4px 20px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -427,12 +427,12 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--border) 15%, transparent);
 }
 
 .provenance-count {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -460,14 +460,14 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .provenance-badge {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.02em;
@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   padding: 12px;
   background: color-mix(in srgb, var(--border) 20%, transparent);
 }
@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
 
 .preset-dropdown-chevron {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-muted);
   transition: transform 0.15s;
 }
@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
   padding: 4px;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   box-shadow: 0 4px 12px color-mix(in srgb, var(--text) 12%, transparent);
 }
 
@@ -679,7 +679,7 @@ onBeforeUnmount(() => {
 }
 
 .preset-meta {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -694,11 +694,11 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   background: color-mix(in srgb, var(--border) 35%, transparent);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   padding: 2px 8px;
 }
 
@@ -723,7 +723,7 @@ onBeforeUnmount(() => {
 }
 
 .overrides-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -757,7 +757,7 @@ onBeforeUnmount(() => {
 }
 
 .mapping-preset-badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -777,7 +777,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 8px;
   transition: color 0.15s, border-color 0.15s;
 }
@@ -807,7 +807,7 @@ onBeforeUnmount(() => {
 
 .mapping-summary-query {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   white-space: pre-wrap;
 }
 
@@ -866,10 +866,10 @@ onBeforeUnmount(() => {
 }
 
 .preview-badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .preview-badge.ok {

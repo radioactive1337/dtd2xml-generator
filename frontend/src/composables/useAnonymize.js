@@ -478,14 +478,16 @@ export function useAnonymize() {
   async function saveResultToLibrary({ name, description = '', folder = '' }) {
     if (handoffBlocked.value) return false
     try {
-      await library.saveCurrentDocument({
+      const snapshot = resultXml.value
+      const saved = await library.saveCurrentDocument({
+        allowed: () => !handoffBlocked.value && resultXml.value === snapshot,
         name,
         schemaId: schemaId.value,
-        xmlText: resultXml.value,
+        xmlText: snapshot,
         description: description || 'Анонимизированный документ',
         folder,
       })
-      flash(`Сохранено в «Мои документы»: ${name}`)
+      if (!saved) return false
       return true
     } catch (err) {
       flash(`Не удалось сохранить: ${safeErrorMessage(err)}`)

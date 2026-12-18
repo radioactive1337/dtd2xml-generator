@@ -88,3 +88,23 @@ it('discards cached workspaces on logout and restores only the owner’s history
   app.unmount()
   await auth.logout()
 })
+
+it('keeps 20 entries and persists only metadata above 256 KiB', async () => {
+  const values = new Map()
+  vi.stubGlobal('localStorage', {
+    getItem: key => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  })
+  const auth = useAuth()
+  await auth.login('history')
+  const history = useGenerationHistory()
+  for (let i = 0; i < 21; i++) history.addEntry({ xml_text: String(i) })
+  history.addEntry({ root_element: 'Large', xml_text: 'я'.repeat(131073) })
+  expect(history.history.value[0].xml_text).toHaveLength(131073)
+  const reloaded = useGenerationHistory().history.value
+  expect(reloaded).toHaveLength(20)
+  expect(reloaded[0].root_element).toBe('Large')
+  expect(reloaded[0].xml_text).toBeUndefined()
+  await auth.logout()
+})

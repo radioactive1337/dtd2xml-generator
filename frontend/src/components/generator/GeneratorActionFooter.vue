@@ -1,22 +1,40 @@
 <template>
   <div v-if="showFooter" class="left-sticky-footer">
-    <div v-if="activeTab === 'structure'" class="action-stack">
-      <button class="btn-primary action-primary" :disabled="!canGenerate || generating || filling" @click="$emit('generate')">
+    <div v-if="activeTab === 'compare'" class="action-stack">
+      <button class="btn-primary action-primary" :disabled="!xmlText.trim() || comparing"
+              :title="!xmlText.trim() ? 'Добавьте XML для сравнения' : ''" @click="$emit('compare')">
+        {{ comparing ? 'Сравниваем…' : 'Сравнить с эталонами' }}
+      </button>
+    </div>
+    <div v-else-if="activeTab === 'structure'" class="action-stack">
+      <button class="btn-primary action-primary" :disabled="!canGenerate || generating || filling" :title="!canGenerate ? 'Выберите корневой элемент из DTD' : ''" @click="$emit('generate')">
         {{ generating ? 'Генерация…' : 'Сгенерировать XML' }}
       </button>
     </div>
     <div v-else-if="activeTab === 'data'" class="action-stack">
       <button
         class="btn-primary action-primary"
-        :disabled="!xmlText.trim() || generating || filling || hasMappingBlockers"
+        :disabled="!hasSchema || !xmlText.trim() || generating || filling || hasMappingBlockers"
+        :title="!hasSchema ? 'Нужна DTD' : !xmlText.trim() ? 'Добавьте XML' : hasMappingBlockers ? 'Проверьте подключения и маппинги' : ''"
         @click="$emit('fill')"
       >
         {{ filling ? 'Заполнение…' : 'Заполнить данными' }}
       </button>
     </div>
     <div v-else-if="activeTab === 'results'" class="action-stack">
-      <button class="btn-primary action-primary" :disabled="!canValidate || validating" @click="$emit('validate')">
+      <button class="btn-primary action-primary" :disabled="!canValidate || validating" :title="!canValidate ? 'Для проверки нужны XML и DTD' : ''" @click="$emit('validate')">
         {{ validating ? 'Проверка…' : 'Проверить по DTD' }}
+      </button>
+    </div>
+
+    <div v-if="!generating && !filling && (buildInfo || filled)" class="next">
+      <button v-if="activeTab === 'structure' && buildInfo" @click="$emit('navigate', 'data')">Перейти к данным →</button>
+      <button v-if="activeTab === 'data' && filled" @click="$emit('navigate', 'results')">Перейти к проверке →</button>
+      <button v-if="buildInfo?.warnings?.length && activeTab !== 'results'" class="warning" @click="$emit('navigate', 'results')">
+        {{ formatWarnings(buildInfo.warnings.length) }}
+      </button>
+      <button v-if="fillWarnings.length && activeTab !== 'data'" class="warning" @click="$emit('navigate', 'data')">
+        {{ formatWarnings(fillWarnings.length) }}
       </button>
     </div>
 
@@ -44,9 +62,15 @@
 </template>
 
 <script setup>
+import { formatWarnings } from '../../utils/ruPlural'
 import { computed } from 'vue'
 
 const props = defineProps({
+  comparing: Boolean,
+  hasSchema: Boolean,
+  buildInfo: Object,
+  filled: Boolean,
+  fillWarnings: Array,
   activeTab: { type: String, default: 'structure' },
   canGenerate: { type: Boolean, default: false },
   generating: { type: Boolean, default: false },
@@ -61,9 +85,9 @@ const props = defineProps({
   error: { type: String, default: '' },
 })
 
-defineEmits(['generate', 'fill', 'validate', 'cancel-fill'])
+defineEmits(['compare', 'navigate', 'generate', 'fill', 'validate', 'cancel-fill'])
 
-const ACTION_TABS = new Set(['structure', 'data', 'results'])
+const ACTION_TABS = new Set(['structure', 'data', 'results', 'compare'])
 
 const showFooter = computed(() =>
   ACTION_TABS.has(props.activeTab) || props.filling || Boolean(props.error),
@@ -76,11 +100,16 @@ const showFooter = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 12px;
-  margin-top: 4px;
+  padding: 8px 10px;
+  max-height: 45%;
+  overflow: auto;
   border-top: 1px solid var(--border);
 }
 
+.next { display: flex; justify-content: space-between; flex-wrap: wrap; }
+.next:empty { display: none; }
+.next button { color: var(--accent); background: transparent; padding: 0; font-size: 12px; }
+.next .warning { color: var(--warning); }
 .action-stack {
   display: flex;
   flex-direction: column;
@@ -97,7 +126,7 @@ const showFooter = computed(() =>
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 

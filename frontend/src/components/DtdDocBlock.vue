@@ -53,7 +53,7 @@ watch(
   padding: 4px 0 0;
   background: none;
   border-left: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -92,7 +92,7 @@ watch(
   border: none;
   background: none;
   color: var(--accent);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   text-decoration: underline;
 }

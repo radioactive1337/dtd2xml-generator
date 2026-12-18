@@ -2,8 +2,6 @@
 
 from fastapi.testclient import TestClient
 
-from app.user_context import dev_user_context
-
 SAMPLE_PRESET = {
     "name": "Customer mapping",
     "schema_id": "schema-1",
@@ -35,10 +33,6 @@ def test_save_and_load_mapping_preset(client: TestClient):
 
 
 def test_list_mapping_presets_filters_by_schema(client: TestClient):
-    presets_dir = dev_user_context().mapping_presets_dir
-    for path in presets_dir.glob("*.json"):
-        path.unlink()
-
     client.post("/api/mapping-presets", json=SAMPLE_PRESET)
     client.post(
         "/api/mapping-presets",

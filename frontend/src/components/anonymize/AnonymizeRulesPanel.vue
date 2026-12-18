@@ -422,8 +422,8 @@ async function copyToUser(rule) {
 
 .tag {
   padding: 1px 7px;
-  font-size: 11px;
-  border-radius: 10px;
+  font-size: 12px;
+  border-radius: var(--radius);
   background: var(--border);
   color: var(--text-muted);
 }
@@ -520,6 +520,6 @@ async function copyToUser(rule) {
 
 code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 </style>

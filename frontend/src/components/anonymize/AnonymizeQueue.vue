@@ -403,8 +403,8 @@ watch(items, (list) => {
 
 .badge {
   padding: 1px 7px;
-  font-size: 11px;
-  border-radius: 10px;
+  font-size: 12px;
+  border-radius: var(--radius);
   background: var(--border);
   color: var(--text-muted);
 }
@@ -416,12 +416,12 @@ watch(items, (list) => {
 
 .sample {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .lines {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -430,7 +430,7 @@ watch(items, (list) => {
   padding: 0;
   background: none;
   border: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   text-decoration: underline;
 }
@@ -463,7 +463,7 @@ watch(items, (list) => {
 
 .decided code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

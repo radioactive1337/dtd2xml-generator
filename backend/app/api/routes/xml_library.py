@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -427,6 +429,7 @@ async def share_personal_document(
 async def save_personal_document(
     document: PersonalDocumentData,
     user: UserContext = Depends(get_current_user),
+    create_only: bool = False,
 ) -> PersonalDocumentData:
     path = _personal_path(user, document.name)
     now = _utc_now()
@@ -435,10 +438,29 @@ async def save_personal_document(
     payload["folder"] = resolve_folder_assignment(user, document.folder)
     payload["created_at"] = created_at
     payload["updated_at"] = now
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    if create_only:
+        # Publish a complete file exclusively, including across worker processes.
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            temporary.write_text(text, encoding="utf-8")
+            if os.name == "nt":
+                # Windows rename fails if the destination already exists.
+                temporary.rename(path)
+            else:
+                os.link(temporary, path)
+        except FileExistsError as exc:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            raise HTTPException(status_code=409, detail={
+                "message": "Документ с таким именем уже существует",
+                "name": existing["name"],
+                "folder": existing.get("folder", ""),
+            }) from exc
+        finally:
+            temporary.unlink(missing_ok=True)
+    else:
+        path.write_text(text, encoding="utf-8")
     return PersonalDocumentData(**payload)
 
 

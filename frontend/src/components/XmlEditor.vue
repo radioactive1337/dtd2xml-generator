@@ -1,168 +1,65 @@
 <template>
   <div class="xml-editor">
-    <div class="editor-header">
+    <div class="editor-header" @keydown.esc="closeMenus">
+      <div class="file-tab">
+        <button v-if="!narrow" title="Переключить боковую панель (Ctrl+B)" aria-label="Боковая панель" @click="$emit('toggle-panel')">
+          <UiIcon name="panel" />
+        </button>
+        <UiIcon name="file" />
+        <strong :title="filename">{{ filename }}</strong>
+        <span v-if="dirty" class="dirty">● Изменён</span>
+      </div>
       <div class="editor-actions">
-        <input
-          ref="fileInput"
-          type="file"
-          accept=".xml,text/xml,application/xml"
-          style="display: none"
-          @change="onFileSelect"
-        />
-
-        <div class="action-group">
-          <button
-            class="btn-secondary"
-            :class="{ 'btn-tint btn-tint-import': !modelValue }"
-            title="Загрузить XML из файла"
-            @click="triggerImport"
-          >
-            Импорт .xml
+        <input ref="fileInput" type="file" accept=".xml,text/xml,application/xml" hidden @change="onFileSelect" />
+        <button title="Импорт XML из файла" aria-label="Импорт" @click="triggerImport">
+          <UiIcon name="import" /><span>Импорт</span>
+        </button>
+        <div ref="formatMenuRef" class="format-split">
+          <button :disabled="!modelValue" :title="modelValue ? 'Форматировать (Alt+Shift+F)' : 'Добавьте XML'"
+                  aria-label="Форматировать" @click="formatDocument">
+            <b aria-hidden="true">{ }</b><span>Формат<span class="long-label">ировать</span></span>
           </button>
-        </div>
-
-        <div class="action-group">
-          <div ref="formatMenuRef" class="format-split">
-            <button
-              type="button"
-              class="btn-secondary format-split-main"
-              :disabled="!modelValue"
-              title="Форматировать документ (Alt+Shift+F)"
-              @click="formatDocument"
-            >
-              <span class="format-icon" aria-hidden="true">{ }</span>Форматировать
-            </button>
-            <button
-              type="button"
-              class="btn-secondary format-split-more"
-              :class="{ open: formatMenuOpen }"
-              :disabled="!modelValue"
-              aria-haspopup="menu"
-              :aria-expanded="formatMenuOpen"
-              aria-label="Другие виды форматирования"
-              title="Другие виды форматирования"
-              @click="toggleFormatMenu"
-            >
-              <span class="more-dropdown-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div v-if="formatMenuOpen" class="more-dropdown-menu format-menu" role="menu" @click.stop>
-              <button
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                @click="formatIndentAttributes"
-              >
-                Атрибуты с новой строки
-              </button>
-            </div>
+          <button class="arrow" :disabled="!modelValue" :aria-expanded="formatMenuOpen"
+                  aria-label="Другие виды форматирования" @click="toggleFormatMenu"><UiIcon name="down" /></button>
+          <div v-if="formatMenuOpen" class="more-dropdown-menu format-menu">
+            <button @click="formatIndentAttributes">Атрибуты с новой строки</button>
           </div>
-          <button
-            class="btn-secondary btn-tint btn-tint-danger"
-            :disabled="!modelValue"
-            title="Очистить содержимое редактора"
-            @click="clearEditor"
-          >
-            Очистить
-          </button>
-          <button
-            class="btn-secondary"
-            :disabled="!hasSelection"
-            :title="clearAttributesTitle"
-            @click="clearAttributesInSelection"
-          >
-            Очистить значения атрибутов
-          </button>
-          <label
-            class="keep-cs-name"
-            title="name у тегов cs:* — ключи полей (LastName, Inn), не данные. Стратегии заполнения их не восстановят."
-          >
-            <input v-model="keepCsName" type="checkbox" />
-            Сохранить name (cs:*)
-          </label>
         </div>
-
-        <div class="action-group">
-          <button
-            class="btn-secondary"
-            :disabled="!modelValue"
-            @click="downloadXml"
-          >
-            Экспорт .xml
+        <div ref="saveRef" class="format-split">
+          <button :disabled="!canSave" :title="canSave ? 'Сохранить в библиотеку (Ctrl+S)' : 'Добавьте XML или дождитесь сохранения'"
+                  aria-label="Сохранить" @click="save(false)">
+            <UiIcon name="save" /><span>Сохранить</span>
           </button>
-          <button
-            class="btn-secondary"
-            :disabled="!canSave"
-            title="Сохранить в «Мои документы»"
-            @click="onSaveClick"
-          >
-            Сохранить в документы
+          <button class="arrow" :disabled="!canSave" :aria-expanded="saveOpen" aria-label="Варианты сохранения"
+                  @click="toggleSaveMenu"><UiIcon name="down" /></button>
+          <div v-if="saveOpen" class="more-dropdown-menu">
+            <button @click="save(true)">Сохранить как… <kbd>Ctrl+Shift+S</kbd></button>
+          </div>
+        </div>
+        <button :disabled="!modelValue" :title="modelValue ? 'Экспорт XML' : 'Добавьте XML'" aria-label="Экспорт" @click="downloadXml">
+          <UiIcon name="export" /><span>Экспорт</span>
+        </button>
+        <div ref="moreRef" class="more-dropdown">
+          <button :aria-expanded="moreOpen" aria-label="Ещё" title="Ещё" @click="toggleMoreMenu">
+            <UiIcon name="more" /><span>Ещё</span>
           </button>
-          <div ref="moreRef" class="more-dropdown">
-            <button
-              type="button"
-              class="btn-secondary more-dropdown-trigger"
-              :class="{ open: moreOpen }"
-              aria-haspopup="menu"
-              :aria-expanded="moreOpen"
-              @click="toggleMoreMenu"
-            >
-              Ещё
-              <span class="more-dropdown-chevron" aria-hidden="true">▾</span>
+          <div v-if="moreOpen" class="more-dropdown-menu">
+            <small v-if="!modelValue">Для работы с документом добавьте XML</small>
+            <small v-if="modelValue && !hasSelection">Выделите фрагмент XML для преобразования</small>
+            <button :disabled="!hasSelection" @click="onMoreEscape">Экранировать</button>
+            <button :disabled="!hasSelection" @click="onMoreUnescape">Деэкранировать</button>
+            <button :disabled="!hasSelection" :title="clearAttributesTitle" @click="clearAttributesInSelection">
+              Очистить значения атрибутов
             </button>
-            <div v-if="moreOpen" class="more-dropdown-menu" role="menu" @click.stop>
-              <button
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                :disabled="!hasSelection"
-                title="Экранировать спецсимволы в выделении (&, &lt;, &gt;, &quot;, &apos;)"
-                @click="onMoreEscape"
-              >
-                Экранировать
-              </button>
-              <button
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                :disabled="!hasSelection"
-                title="Деэкранировать сущности в выделении (&amp;, &lt;, &gt;, &quot;, &apos;)"
-                @click="onMoreUnescape"
-              >
-                Деэкранировать
-              </button>
-              <button
-                v-if="showCompareButton"
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                :disabled="!modelValue || comparing"
-                title="Сравнить структуру и значения атрибутов со всеми эталонами того же корневого элемента"
-                @click="onMoreCompare"
-              >
-                {{ comparing ? 'Проверяем…' : 'Проверить уникальность' }}
-              </button>
-              <button
-                v-if="gitPushEnabled"
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                :disabled="!modelValue"
-                title="Отправить в Git-репозиторий эталонной библиотеки"
-                @click="onMoreGitPush"
-              >
-                Отправить в Git
-              </button>
-              <button
-                type="button"
-                class="more-dropdown-item"
-                role="menuitem"
-                :disabled="!modelValue"
-                title="Поделиться с другим пользователем"
-                @click="onMoreShare"
-              >
-                Поделиться
-              </button>
-            </div>
+            <label v-if="hasSelection" title="name у тегов cs:* задаёт ключ поля">
+              <input v-model="keepCsName" type="checkbox" /> Сохранить name (cs:*)
+            </label>
+            <hr />
+            <button v-if="gitPushEnabled" :disabled="!modelValue" @click="onMoreGitPush">Отправить в Git</button>
+            <button :disabled="!modelValue" @click="onMoreShare">Поделиться</button>
+            <hr />
+            <button :disabled="!modelValue && !dirty" @click="clearEditor(false)">Очистить документ</button>
+            <button class="danger" @click="clearEditor(true)">Сбросить генератор</button>
           </div>
         </div>
       </div>
@@ -170,10 +67,14 @@
     <p v-if="importError" class="import-error">{{ importError }}</p>
     <div class="editor-stage">
       <div ref="editorContainer" class="editor-container" />
+      <div v-if="!modelValue" class="empty-hint">
+        <strong>Выберите корневой элемент и сгенерируйте XML</strong>
+        <span>Импортируйте файл или вставьте XML через <kbd>Ctrl+V</kbd></span>
+      </div>
     </div>
 
-    <div v-if="showPushDialog" class="save-dialog-backdrop" @click.self="closePushDialog">
-      <form class="save-dialog push-dialog" @submit.prevent="submitPush">
+    <div v-if="showPushDialog" class="save-dialog-backdrop" v-dialog-focus="closePushDialog" @click.self="closePushDialog">
+      <form class="save-dialog push-dialog" role="dialog" aria-modal="true" aria-label="Отправить в Git" @submit.prevent="submitPush">
         <h4 class="save-dialog-title">Отправить в Git</h4>
         <p v-if="pushFolderName" class="push-path-hint">
           Путь: <code>{{ pushTargetPath }}</code>
@@ -263,36 +164,13 @@
       </form>
     </div>
 
-    <div v-if="showSaveDialog" class="save-dialog-backdrop" @click.self="closeSaveDialog">
-      <form class="save-dialog" @submit.prevent="submitSave">
-        <h4 class="save-dialog-title">Сохранить XML</h4>
-        <label class="save-label">
-          Имя
-          <input v-model="saveName" type="text" class="save-input" required autofocus />
-        </label>
-        <label class="save-label">
-          Описание (необязательно)
-          <input v-model="saveDescription" type="text" class="save-input" />
-        </label>
-        <label class="save-label">
-          Папка
-          <select v-model="saveFolder" class="save-input">
-            <option value="">Без группы</option>
-            <option v-for="folder in folders" :key="folder" :value="folder">{{ folder }}</option>
-          </select>
-        </label>
-        <div class="save-dialog-actions">
-          <button type="button" class="btn-secondary btn-sm" @click="closeSaveDialog">Отмена</button>
-          <button type="submit" class="btn-primary btn-sm" :disabled="!saveName.trim()">Сохранить</button>
-        </div>
-      </form>
-    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import { onClickOutside } from '@vueuse/core'
+import UiIcon from './UiIcon.vue'
 import loader from '@monaco-editor/loader'
 import { formatXmlIndentAttributes, registerXmlFormatter } from '../utils/formatXml'
 import { escapeXmlText, unescapeXmlText } from '../utils/escapeXml'
@@ -309,7 +187,8 @@ const props = defineProps({
   filename: { type: String, default: 'generated.xml' },
   validationErrors: { type: Array, default: () => [] },
   canSave: { type: Boolean, default: false },
-  folders: { type: Array, default: () => [] },
+  dirty: Boolean,
+  narrow: Boolean,
   uniqueRanges: { type: Array, default: () => [] },
   gitPushEnabled: { type: Boolean, default: false },
   rootElement: { type: String, default: '' },
@@ -318,8 +197,6 @@ const props = defineProps({
   gitPushError: { type: String, default: '' },
   gitPushWarnings: { type: Array, default: () => [] },
   gitPushWarningCount: { type: Number, default: 0 },
-  showCompareButton: { type: Boolean, default: false },
-  comparing: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
@@ -332,7 +209,8 @@ const emit = defineEmits([
   'push-to-git',
   'push-dialog-open',
   'push-dialog-close',
-  'run-compare',
+  'cursor',
+  'toggle-panel',
 ])
 
 const { isDark } = useTheme()
@@ -340,15 +218,13 @@ const { isDark } = useTheme()
 const editorContainer = ref(null)
 const fileInput = ref(null)
 const importError = ref('')
-const showSaveDialog = ref(false)
 const showPushDialog = ref(false)
-const saveName = ref('')
-const saveDescription = ref('')
-const saveFolder = ref('')
 const pushFilename = ref('')
 const pushCommitMessage = ref('')
 const hasSelection = ref(false)
 const moreOpen = ref(false)
+const saveOpen = ref(false)
+const saveRef = ref(null)
 const moreRef = ref(null)
 const formatMenuOpen = ref(false)
 const formatMenuRef = ref(null)
@@ -575,6 +451,7 @@ function onEditorPaste(e) {
 onMounted(async () => {
   monaco = await loader.init()
   registerXmlFormatter(monaco)
+  if (!editorContainer.value) return
   editor = monaco.editor.create(editorContainer.value, {
     value: props.modelValue,
     language: 'xml',
@@ -582,7 +459,10 @@ onMounted(async () => {
     readOnly: false,
     minimap: { enabled: false },
     wordWrap: 'on',
-    fontSize: 13,
+    fontSize: 14,
+    padding: { top: 10 },
+    lineNumbersMinChars: 3,
+    ariaLabel: 'Редактор XML',
     fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
     tabSize: 2,
     glyphMargin: true,
@@ -592,6 +472,7 @@ onMounted(async () => {
 
   editor.onDidChangeModelContent(onModelContentChanged)
   editor.onDidPaste(onEditorPaste)
+  editor.onDidChangeCursorPosition(({ position }) => emit('cursor', position))
   editor.onDidChangeCursorSelection(() => {
     hasSelection.value = !editor.getSelection()?.isEmpty()
   })
@@ -643,7 +524,9 @@ watch(
 
 onBeforeUnmount(() => {
   clearTimeout(pasteFlushTimer)
+  const model = editor?.getModel()
   editor?.dispose()
+  model?.dispose()
 })
 
 function downloadXml() {
@@ -697,6 +580,7 @@ function closeFormatMenu() {
 }
 
 function toggleFormatMenu() {
+  saveOpen.value = false
   formatMenuOpen.value = !formatMenuOpen.value
   if (formatMenuOpen.value) moreOpen.value = false
 }
@@ -725,6 +609,7 @@ function unescapeSelection() {
 }
 
 function clearAttributesInSelection() {
+  closeMoreMenu()
   if (!editor) return
   const selection = editor.getSelection()
   const model = editor.getModel()
@@ -745,6 +630,7 @@ function closeMoreMenu() {
 }
 
 function toggleMoreMenu() {
+  saveOpen.value = false
   moreOpen.value = !moreOpen.value
   if (moreOpen.value) formatMenuOpen.value = false
 }
@@ -759,27 +645,31 @@ function onMoreUnescape() {
   closeMoreMenu()
 }
 
-function onMoreCompare() {
-  emit('run-compare')
-  closeMoreMenu()
+function closeMenus() {
+  const button = moreOpen.value ? moreRef.value?.querySelector('button')
+    : (formatMenuOpen.value ? formatMenuRef : saveRef).value?.querySelector('.arrow')
+  if (moreOpen.value || formatMenuOpen.value || saveOpen.value) button?.focus()
+  moreOpen.value = formatMenuOpen.value = saveOpen.value = false
 }
 
+onClickOutside(saveRef, () => { saveOpen.value = false })
+
 function onMoreGitPush() {
+  closeMenus()
   onGitPushClick()
-  closeMoreMenu()
 }
 
 function onMoreShare() {
-  onShareClick()
-  closeMoreMenu()
+  closeMenus()
+  emit('share')
 }
 
 onClickOutside(moreRef, closeMoreMenu)
 onClickOutside(formatMenuRef, closeFormatMenu)
 
-function clearEditor() {
-  if (!props.modelValue) return
-  emit('clear')
+function clearEditor(reset) {
+  closeMenus()
+  emit('clear', reset)
 }
 
 function onGitPushClick() {
@@ -821,30 +711,14 @@ watch(
   },
 )
 
-function onSaveClick() {
-  saveName.value = ''
-  saveDescription.value = ''
-  saveFolder.value = ''
-  showSaveDialog.value = true
+function toggleSaveMenu() {
+  moreOpen.value = formatMenuOpen.value = false
+  saveOpen.value = !saveOpen.value
 }
 
-function onShareClick() {
-  emit('share')
-}
-
-function closeSaveDialog() {
-  showSaveDialog.value = false
-}
-
-function submitSave() {
-  const name = saveName.value.trim()
-  if (!name) return
-  emit('save', {
-    name,
-    description: saveDescription.value.trim(),
-    folder: saveFolder.value,
-  })
-  closeSaveDialog()
+function save(asCopy) {
+  closeMenus()
+  emit('save', asCopy)
 }
 
 function goToPosition(line, column) {
@@ -859,7 +733,7 @@ function getValue() {
   return editor?.getValue() ?? props.modelValue ?? ''
 }
 
-defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
+defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
 </script>
 
 <style scoped>
@@ -870,157 +744,96 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
   min-height: 0;
 }
 
+.xml-editor { container-type: inline-size; }
+.editor-header, .editor-actions, .file-tab, .format-split, .editor-header button {
+  display: flex;
+  align-items: center;
+}
 .editor-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  flex-shrink: 0;
-}
-
-.editor-actions {
-  display: flex;
-  align-items: center;
-  gap: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
+  justify-content: space-between;
 }
-
-.action-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.action-group + .action-group {
-  margin-left: 8px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border);
-}
-
-.keep-cs-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-  user-select: none;
+.editor-header button {
+  background: transparent;
+  color: var(--text);
+  padding: 5px 7px;
+  font-size: 13px;
+  font-weight: 400;
+  gap: 5px;
   white-space: nowrap;
-  cursor: pointer;
 }
-
-.keep-cs-name input {
-  margin: 0;
+.editor-header button:hover:enabled, .editor-header button[aria-expanded=true] { background: var(--border); }
+.editor-header .arrow { padding: 5px 2px; }
+.editor-header b { font: 600 13px var(--font-mono); }
+.file-tab {
+  gap: 7px;
+  padding: 4px 10px;
+  min-height: 36px;
+  max-width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  border-top: 2px solid var(--accent);
+  border-right: 1px solid var(--border);
 }
-
-.editor-actions .btn-tint {
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.editor-actions .btn-tint-import {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface2));
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-}
-.editor-actions .btn-tint-import:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 22%, var(--surface2));
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
-}
-
-.editor-actions .btn-tint-danger {
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface2));
-  border-color: color-mix(in srgb, var(--danger) 34%, var(--border));
-}
-.editor-actions .btn-tint-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 20%, var(--surface2));
-  border-color: color-mix(in srgb, var(--danger) 44%, var(--border));
-}
-
-.format-split {
-  position: relative;
-  display: inline-flex;
-}
-
-.format-split-main {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.format-split-more {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  margin-left: -1px;
-  padding-left: 6px;
-  padding-right: 6px;
-}
-
-.format-menu {
-  left: 0;
-  right: auto;
-}
-
-.more-dropdown {
-  position: relative;
-}
-
-.more-dropdown-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.more-dropdown-chevron {
-  font-size: 10px;
-  color: var(--text-muted);
-  transition: transform 0.15s;
-}
-
-.more-dropdown-trigger.open .more-dropdown-chevron {
-  transform: rotate(180deg);
-}
-
+.file-tab svg { flex: none; color: var(--accent); }
+.file-tab strong { font-weight: 500; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dirty { white-space: nowrap; font-size: 12px; color: var(--warning); }
+.editor-actions { gap: 2px; padding: 4px; }
+.format-split, .more-dropdown { position: relative; }
 .more-dropdown-menu {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
   z-index: 20;
-  min-width: 220px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
+  min-width: 232px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: 0 4px 14px #0003;
+  padding: 4px;
+  max-height: 65dvh;
+  overflow-y: auto;
 }
-
-.more-dropdown-item {
-  display: block;
-  width: 100%;
-  padding: 6px 10px;
-  font-size: 13px;
-  text-align: left;
-  color: var(--text);
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
+.more-dropdown-menu button { width: 100%; justify-content: space-between; }
+.more-dropdown-menu small, .more-dropdown-menu label { display: block; padding: 5px 7px; color: var(--text-muted); font-size: 12px; }
+.more-dropdown-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px; }
+.more-dropdown-menu .danger { color: var(--danger); }
+.format-menu { right: auto; left: 0; }
+.empty-hint {
+  pointer-events: none;
+  position: absolute;
+  top: 36%;
+  left: 10%;
+  right: 10%;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-muted);
 }
-
-.more-dropdown-item:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--border) 30%, transparent);
+.empty-hint strong { display: block; font-size: 16px; font-weight: 500; color: var(--text); }
+kbd { border: 1px solid var(--border); padding: 1px 4px; font: 12px var(--font-mono); border-radius: 3px; }
+@container (min-width: 590px) {
+  .editor-header { flex-wrap: nowrap; }
+  .file-tab { flex-shrink: 1; }
+  .editor-actions { flex-shrink: 0; }
 }
-
-.more-dropdown-item:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+@container (max-width: 760px) {
+  .long-label { display: none; }
+  .editor-header button { padding-inline: 5px; }
+  .editor-actions > button svg, .format-split > button:first-child :is(b, svg) { display: none; }
+  .file-tab { padding-inline: 4px; }
 }
-
-.format-icon {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  margin-right: 4px;
+@container (max-width: 460px) {
+  .editor-actions { width: 100%; justify-content: space-between; }
+  .editor-actions button:not(.more-dropdown-menu button) { padding-inline: 3px; font-size: 12px; }
+  .more-dropdown > button span { display: none; }
+  .editor-actions .format-split:nth-of-type(2) .more-dropdown-menu { right: -48px; }
 }
-
+@container (max-width: 350px) {
+  .editor-actions { flex-wrap: wrap; }
+}
 .import-error {
   margin: 0 0 8px;
   font-size: 12px;
@@ -1037,14 +850,12 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
   flex: 1;
   height: 100%;
   min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
   overflow: hidden;
 }
 
 .btn-sm {
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .save-dialog-backdrop {
@@ -1060,7 +871,7 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
 .save-dialog {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 16px;
   width: min(360px, 90vw);
   display: flex;
@@ -1109,7 +920,7 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
 
 .push-path-hint code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .push-overwrite-hint,
@@ -1131,7 +942,7 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
   gap: 8px;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--danger, #ef4444) 40%, var(--border));
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--danger, #ef4444) 12%, transparent);
   color: var(--danger, #ef4444);
 }
@@ -1159,7 +970,7 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
 
 .push-feedback-loc {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   overflow-wrap: anywhere;
   opacity: 0.85;
@@ -1180,7 +991,7 @@ defineExpose({ goToPosition, getValue, setValue, clearUniqueDecorations })
   gap: 8px;
   padding: 10px;
   border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 

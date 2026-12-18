@@ -1,44 +1,20 @@
 <template>
   <div class="app">
     <header class="app-header">
-      <div class="logo">
-        <span class="logo-icon">XML</span>
-        <span class="logo-text">Генератор XML</span>
-      </div>
-      <nav class="nav">
-        <div class="nav-links">
-          <router-link to="/" class="nav-link">Генератор</router-link>
-          <router-link to="/anonymize" class="nav-link">Анонимизация</router-link>
-          <router-link to="/settings" class="nav-link">Настройки</router-link>
-          <router-link v-if="isAdmin" to="/admin" class="nav-link">Админ</router-link>
-          <span class="nav-sep" aria-hidden="true"></span>
-          <a :href="UTIL_1_URL" target="_blank" rel="noopener noreferrer" class="nav-link nav-link-external">
-            Утилита 1
-            <svg class="external-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-              <path d="M15 3h6v6" />
-              <path d="M10 14 21 3" />
-            </svg>
-          </a>
-          <a :href="UTIL_2_URL" target="_blank" rel="noopener noreferrer" class="nav-link nav-link-external">
-            Утилита 2
-            <svg class="external-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-              <path d="M15 3h6v6" />
-              <path d="M10 14 21 3" />
-            </svg>
-          </a>
-          <a :href="DTD_DOC_URL" target="_blank" rel="noopener noreferrer" class="nav-link nav-link-external">
-            DTD документация
-            <svg class="external-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-              <path d="M15 3h6v6" />
-              <path d="M10 14 21 3" />
-            </svg>
-          </a>
+      <span class="logo" aria-label="Генератор XML">XML</span>
+      <nav v-if="user" aria-label="Разделы">
+        <router-link to="/">Генерация</router-link>
+        <router-link to="/anonymize">Анонимизация</router-link>
+      </nav>
+      <div ref="menus" class="nav-meta" @keydown.esc="closeMenu" @focusout="onFocusOut">
+        <div v-if="user && resources.length" class="dropdown">
+          <button ref="resourceBtn" :aria-expanded="menu === 'links'" @click="toggle('links')">
+            Ресурсы <UiIcon name="down" />
+          </button>
+          <div v-if="menu === 'links'" class="popup" @click="closeMenu">
+            <a v-for="[title, url] in resources" :key="title" :href="url" target="_blank" rel="noopener noreferrer">{{ title }} ↗</a>
+          </div>
         </div>
-        <div class="nav-meta">
-          <span v-if="user" class="nav-user" :title="user.display_name">{{ user.display_name }}</span>
           <button
             type="button"
             class="nav-icon-btn"
@@ -81,18 +57,20 @@
               <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
             </svg>
           </button>
-          <button
-            v-if="user"
-            type="button"
-            class="nav-logout"
-            title="Сменить пользователя"
-            @click="handleLogout"
-          >
-            Выйти
+        <div v-if="user" class="dropdown">
+          <button ref="profileBtn" :aria-expanded="menu === 'profile'" aria-label="Профиль" @click="toggle('profile')">
+            <UiIcon name="user" /><span class="username">{{ user.display_name }}</span><UiIcon name="down" />
           </button>
+          <div v-if="menu === 'profile'" class="popup" @click="closeMenu">
+            <strong>{{ user.display_name }}</strong>
+            <router-link to="/settings">Настройки</router-link>
+            <router-link v-if="isAdmin" to="/admin">Администрирование</router-link>
+            <button class="logout" @click="handleLogout">Выйти</button>
+          </div>
         </div>
-      </nav>
+      </div>
     </header>
+    <DocumentDialogs v-if="user" :key="user.id" ref="documentDialogs" />
     <main class="app-main">
       <div class="route-wrapper">
         <router-view v-slot="{ Component, route }">
@@ -107,6 +85,11 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
+import { onClickOutside } from '@vueuse/core'
+import UiIcon from './components/UiIcon.vue'
+import DocumentDialogs from './components/DocumentDialogs.vue'
+import { documentDialogs, logoutGuard } from './composables/documentDialogs'
 import { useRouter } from 'vue-router'
 import { useTheme } from './composables/useTheme'
 import { useAuth } from './composables/useAuth'
@@ -115,15 +98,29 @@ const { isDark, toggleTheme } = useTheme()
 const { user, isAdmin, logout } = useAuth()
 const router = useRouter()
 
-// TODO: paste the real utility/DTD documentation URLs here.
-// These utilities live on their own origin (not our app) - keeping them as
-// plain external links avoids the browser CORS block that hits requests
-// made from a page hosted under our domain.
-const UTIL_1_URL = 'https://TODO-paste-util-1-link-here'
-const UTIL_2_URL = 'https://TODO-paste-util-2-link-here'
-const DTD_DOC_URL = 'https://TODO-paste-dtd-doc-link-here'
+const resources = [
+  ['Утилита 1', import.meta.env.VITE_UTIL_1_URL],
+  ['Утилита 2', import.meta.env.VITE_UTIL_2_URL],
+  ['Документация DTD', import.meta.env.VITE_DTD_DOC_URL],
+].filter(([, url]) => /^https?:\/\//i.test(url))
+const menus = ref(null)
+const profileBtn = ref(null)
+const resourceBtn = ref(null)
+const menu = ref('')
+function toggle(name) {
+  menu.value = menu.value === name ? '' : name
+}
+function closeMenu() {
+  if (menu.value) (menu.value === 'links' ? resourceBtn : profileBtn).value?.focus()
+  menu.value = ''
+}
+function onFocusOut(event) {
+  if (event.relatedTarget && !menus.value.contains(event.relatedTarget)) menu.value = ''
+}
+onClickOutside(menus, () => { menu.value = '' })
 
 async function handleLogout() {
+  if (logoutGuard.value && !await logoutGuard.value()) return
   try {
     await logout()
   } finally {
@@ -133,172 +130,58 @@ async function handleLogout() {
 </script>
 
 <style scoped>
-.app {
-  height: 100vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
+.app, .app-main, .route-wrapper { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.app { height: 100dvh; overflow: hidden; }
+.app-header, nav, .nav-meta, button { display: flex; align-items: center; }
 .app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 24px;
+  gap: 16px;
+  padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-
 .logo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.logo-icon {
-  background: var(--accent);
+  background: var(--primary);
   color: white;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: 3px 6px;
+  font: 600 13px var(--font-mono);
+  border-radius: 3px;
 }
-
-.logo-text {
-  font-weight: 600;
-  font-size: 16px;
-}
-
-.nav {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.nav-links,
-.nav-meta {
-  display: inline-flex;
-  align-items: center;
-}
-
-.nav-links {
-  gap: 4px;
-}
-
-.nav-meta {
-  gap: 8px;
-}
-
-.nav-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 34px;
-  padding: 6px 4px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--text-muted);
+nav a, button, .popup a {
   text-decoration: none;
-  border-bottom: 2px solid transparent;
-  transition: color 0.15s, border-color 0.15s;
-}
-
-.nav-link:hover {
-  color: var(--text);
-}
-
-.nav-link.router-link-active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
-
-.nav-sep {
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--border);
-}
-
-.nav-link-external {
-  gap: 4px;
-}
-
-.external-icon {
-  width: 12px;
-  height: 12px;
-  opacity: 0.7;
-}
-
-.nav-icon-btn,
-.nav-logout {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 34px;
-  transition:
-    color 0.15s,
-    background 0.15s,
-    border-color 0.15s;
-}
-
-.nav-icon-btn {
-  width: 34px;
-  min-width: 34px;
-  padding: 0;
   color: var(--text-muted);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius);
-}
-
-.nav-icon-btn:hover {
-  color: var(--text);
-  background: var(--surface2);
-}
-
-.theme-icon {
-  width: 18px;
-  height: 18px;
-}
-
-.nav-user {
-  font-size: 13px;
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nav-logout {
   padding: 6px 10px;
-  color: var(--danger);
   background: transparent;
-  border: 1px solid transparent;
+  gap: 6px;
+}
+nav a { line-height: 28px; border-bottom: 2px solid transparent; }
+nav a.router-link-active { border-color: var(--accent); color: var(--text); }
+button:hover, a:hover { background: var(--border); color: var(--text); }
+.nav-meta { margin-left: auto; gap: 4px; }
+.theme-icon { width: 17px; height: 17px; }
+.dropdown { position: relative; }
+.username { max-width: 145px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.popup {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 250;
+  display: grid;
+  padding: 4px;
+  min-width: 198px;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: 0 5px 16px #0003;
 }
-
-.nav-logout:hover {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 26%, var(--border));
-}
-
-.app-main {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-}
-
-.route-wrapper {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+.popup a { color: var(--text); }
+.popup strong { padding: 8px 10px; max-width: 220px; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
+.logout { color: var(--danger); }
+@media (max-width: 690px) {
+  .username { display: none; }
+  .app-header { padding: 5px 8px 0; flex-wrap: wrap; gap: 2px; }
+  nav { order: 3; width: 100%; }
+  nav a { flex: 1; text-align: center; padding: 2px 6px; }
+  .nav-meta { gap: 0; }
+  .dropdown:first-child .popup { right: auto; left: -40px; }
 }
 </style>

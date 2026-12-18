@@ -3,7 +3,7 @@
     <div class="card">
       <div class="panel-title">Алиасы подключений</div>
       <p class="hint">
-        Алиасы БД и LLM общие — их задаёт администратор. Git-токен остаётся личным.
+        Алиасы БД и моделей ИИ общие — их задаёт администратор. Git-токен остаётся личным.
         Секреты хранятся только на сервере и не отображаются в интерфейсе.
       </p>
 
@@ -49,10 +49,10 @@
 
         <section class="alias-section">
           <div class="section-header">
-            <h3>Алиасы LLM</h3>
+            <h3>Алиасы моделей ИИ</h3>
           </div>
           <div v-if="connections.llm?.length > 1" class="default-llm-field">
-            <label for="default-llm-select">LLM по умолчанию</label>
+            <label for="default-llm-select">Модель ИИ по умолчанию</label>
             <select id="default-llm-select" v-model="defaultLlmAlias" :disabled="savingDefaultLlm" @change="saveDefaultLlm">
               <option v-for="llm in connections.llm" :key="llm.alias" :value="llm.alias">{{ llm.alias }}</option>
             </select>
@@ -84,7 +84,7 @@
           </ul>
           <div v-else class="settings-empty">
             <span class="alias-icon llm">LLM</span>
-            <p class="settings-empty-text">Общие алиасы LLM не заданы</p>
+            <p class="settings-empty-text">Общие алиасы моделей ИИ не заданы</p>
             <router-link v-if="isAdmin" to="/admin" class="btn-primary">Задать в админке</router-link>
             <p v-else class="settings-empty-hint">Их задаёт администратор</p>
           </div>
@@ -150,8 +150,8 @@
       <p v-if="error" class="error-msg">{{ error }}</p>
     </div>
 
-    <div v-if="gitFormOpen" class="modal-overlay" @click.self="closeGitForm">
-      <div class="card modal">
+    <div v-if="gitFormOpen" class="modal-overlay" v-dialog-focus="closeGitForm" @click.self="closeGitForm">
+      <div class="card modal" role="dialog" aria-modal="true" aria-label="Настройки Git">
         <div class="panel-title">{{ gitSettings.configured ? 'Изменить Git-токен' : 'Git-токен' }}</div>
         <form @submit.prevent="saveGitForm">
           <label>Git user (для HTTPS)</label>
@@ -367,6 +367,9 @@ onMounted(async () => {
 
 <style scoped>
 .settings {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
   max-width: 920px;
   width: 100%;
   margin: 0 auto;
@@ -453,7 +456,7 @@ code {
 }
 
 .alias-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -467,7 +470,7 @@ code {
 }
 
 .status-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
@@ -490,16 +493,16 @@ code {
 }
 
 .alias-icon {
-  background: var(--accent);
+  background: var(--primary);
   color: white;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .alias-icon.llm {
-  background: var(--llm-accent);
+  background: #6736bc;
 }
 
 .alias-icon.git {

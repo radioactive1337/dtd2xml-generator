@@ -24,10 +24,6 @@
           Очистить всё
         </button>
       </div>
-      <p class="hint">
-        Или вставьте XML в правый редактор («Исходный XML»). Документ хранится только в памяти этой
-        страницы — не в браузерном хранилище и не на диске сервера.
-      </p>
       <p v-if="ctx.sourceError" class="error-msg">{{ ctx.sourceError }}</p>
 
       <label class="field-label" for="anon-schema">DTD-схема (для проверки результата)</label>
@@ -104,16 +100,15 @@
         <span>Искать ПДн в свободном тексте с помощью ИИ</span>
       </label>
       <p v-if="!ctx.llmAvailable" class="hint">
-        Нет настроенных LLM-алиасов — добавьте их в «Настройках».
+        Модель ИИ подключает администратор. Можно продолжить без ИИ.
       </p>
       <template v-else>
-        <select v-model="ctx.llmAlias" :disabled="!ctx.useLlm" aria-label="LLM-алиас">
+        <select v-model="ctx.llmAlias" :disabled="!ctx.useLlm" aria-label="Модель ИИ">
           <option v-for="a in ctx.llmAliases" :key="a" :value="a">{{ a }}</option>
         </select>
         <p class="warn">
           При включении тексты свободных полей и описания неизвестных полей уходят во внутренний
-          LLM-алиас <strong>с реальными значениями</strong>. ИИ лишь указывает, какие фрагменты
-          являются ПДн; саму замену выполняет код.
+          сервис ИИ <strong>с реальными значениями</strong>. ИИ находит фрагменты с ПДн, а приложение заменяет их.
         </p>
       </template>
     </section>
@@ -285,7 +280,7 @@ async function onFile(event) {
 }
 
 .cat-group-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -294,6 +289,6 @@ async function onFile(event) {
 
 code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 </style>

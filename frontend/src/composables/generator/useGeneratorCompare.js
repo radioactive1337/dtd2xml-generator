@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { analyzeStructure, explainStructure } from '../../api/xmlCompare'
 import { translateApiError } from '../../utils/apiErrors'
 
@@ -14,7 +14,7 @@ function buildDtdDocs(uniquePaths, elementDocs) {
   return docs
 }
 
-export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, elementDocs }) {
+export function useGeneratorCompare({ schemaId, documentRevision, getEditorXmlText, xmlEditorRef, llmAlias, elementDocs }) {
   const report = ref(null)
   const comparing = ref(false)
   const compareError = ref('')
@@ -26,6 +26,10 @@ export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, 
   const uniqueRanges = computed(() => report.value?.highlight_targets || [])
   const hasUniquePaths = computed(() => (report.value?.unique_paths?.length || 0) > 0)
 
+  let request = 0
+  let explanation = 0
+  watch([schemaId, documentRevision], clearReport, { flush: 'sync' })
+
   function resetAiState() {
     aiExplanation.value = ''
     aiError.value = ''
@@ -33,6 +37,9 @@ export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, 
   }
 
   function clearReport() {
+    request++
+    explanation++
+    comparing.value = false
     report.value = null
     compareError.value = ''
     resetAiState()
@@ -40,8 +47,10 @@ export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, 
   }
 
   async function runCompare() {
-    const xmlText = getEditorXmlText()?.trim()
-    if (!xmlText) {
+    clearReport()
+    const seq = request
+    const xmlText = getEditorXmlText()
+    if (!xmlText?.trim()) {
       compareError.value = 'Редактор XML пуст — нечего сравнивать.'
       report.value = null
       return
@@ -51,18 +60,21 @@ export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, 
     compareError.value = ''
     resetAiState()
     try {
-      report.value = await analyzeStructure(xmlText)
+      const result = await analyzeStructure(xmlText)
+      if (request === seq) report.value = result
     } catch (e) {
+      if (request !== seq) return
       compareError.value = translateApiError(e.message || String(e))
       report.value = null
     } finally {
-      comparing.value = false
+      if (request === seq) comparing.value = false
     }
   }
 
   async function runExplain() {
     if (!report.value || !hasUniquePaths.value) return
 
+    const seq = ++explanation
     aiLoading.value = true
     aiError.value = ''
     aiExplanation.value = ''
@@ -76,11 +88,11 @@ export function useGeneratorCompare({ getEditorXmlText, xmlEditorRef, llmAlias, 
         dtdDocs: buildDtdDocs(report.value.unique_paths, elementDocs),
         llmAlias: llmAlias?.value || '',
       })
-      aiExplanation.value = result.explanation || ''
+      if (seq === explanation) aiExplanation.value = result.explanation || ''
     } catch (e) {
-      aiError.value = translateApiError(e.message || String(e))
+      if (seq === explanation) aiError.value = translateApiError(e.message || String(e))
     } finally {
-      aiLoading.value = false
+      if (seq === explanation) aiLoading.value = false
     }
   }
 

@@ -95,3 +95,7 @@ export function filterElements(elements, query) {
     total: allMatches.length,
   }
 }
+
+export function exactElement(query, elements) {
+  return elements.includes(query) ? query : ''
+}

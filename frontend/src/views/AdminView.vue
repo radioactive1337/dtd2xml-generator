@@ -82,7 +82,7 @@
             <h3>Общие алиасы</h3>
           </div>
           <p class="hint section-hint">
-            Подключения БД и LLM общие для всех пользователей. Задать или изменить их может только администратор.
+            Подключения БД и моделей ИИ общие для всех пользователей. Задать или изменить их может только администратор.
           </p>
 
           <div class="shared-aliases-block">
@@ -129,7 +129,7 @@
 
           <div class="shared-aliases-block">
             <div class="shared-aliases-header">
-              <h4>Алиасы LLM</h4>
+              <h4>Алиасы моделей ИИ</h4>
               <button
                 v-if="sharedConnections.llm?.length"
                 class="btn-secondary btn-small"
@@ -241,8 +241,8 @@
       </template>
     </div>
 
-    <div v-if="dbFormOpen" class="modal-overlay" @click.self="closeDbForm">
-      <div class="card modal">
+    <div v-if="dbFormOpen" class="modal-overlay" v-dialog-focus="closeDbForm" @click.self="closeDbForm">
+      <div class="card modal" role="dialog" aria-modal="true" aria-label="Настроить подключение">
         <div class="panel-title">{{ dbForm.alias && dbFormEditing ? 'Изменить общий БД' : 'Новый общий алиас БД' }}</div>
         <form novalidate @submit.prevent="saveDbForm">
           <label>Алиас</label>
@@ -279,8 +279,8 @@
       </div>
     </div>
 
-    <div v-if="llmFormOpen" class="modal-overlay" @click.self="closeLlmForm">
-      <div class="card modal">
+    <div v-if="llmFormOpen" class="modal-overlay" v-dialog-focus="closeLlmForm" @click.self="closeLlmForm">
+      <div class="card modal" role="dialog" aria-modal="true" aria-label="Настроить подключение">
         <div class="panel-title">{{ llmForm.alias && llmFormEditing ? 'Изменить общий LLM' : 'Новый общий алиас LLM' }}</div>
         <form @submit.prevent="saveLlmForm">
           <label>Алиас</label>
@@ -742,7 +742,7 @@ onMounted(loadAll)
 }
 
 .stat-value {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
 }
 
@@ -795,7 +795,7 @@ onMounted(loadAll)
 .admin-badge {
   display: inline-block;
   margin-left: 8px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -900,25 +900,25 @@ code {
 }
 
 .alias-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .alias-icon {
-  background: var(--accent);
+  background: var(--primary);
   color: white;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .alias-icon.llm {
-  background: var(--llm-accent);
+  background: #6736bc;
 }
 
 .status-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;

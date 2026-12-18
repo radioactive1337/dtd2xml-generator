@@ -68,7 +68,7 @@ export async function movePersonalDocument(name, folder) {
 }
 
 export async function savePersonalDocument(document) {
-  const { data } = await client.post('/xml-library/personal', document)
+  const { data } = await client.post('/xml-library/personal?create_only=true', document)
   return data
 }
 

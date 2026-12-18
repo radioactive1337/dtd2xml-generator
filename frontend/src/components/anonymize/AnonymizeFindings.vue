@@ -151,8 +151,8 @@ function rememberKeep(field) {
 
 .badge {
   padding: 1px 7px;
-  font-size: 11px;
-  border-radius: 10px;
+  font-size: 12px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
@@ -196,18 +196,18 @@ function rememberKeep(field) {
 
 .source {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .preview {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .lines {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -216,7 +216,7 @@ function rememberKeep(field) {
   padding: 0;
   background: none;
   border: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   text-decoration: underline;
 }

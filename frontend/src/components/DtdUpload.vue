@@ -3,6 +3,11 @@
     <div
       v-if="canUpdate"
       class="drop-zone"
+      role="button"
+      tabindex="0"
+      aria-label="Загрузить схему DTD или JAR"
+      @keydown.enter.prevent="fileInput.click()"
+      @keydown.space.prevent="fileInput.click()"
       :class="{ dragging: isDragging, loaded: isLoaded }"
       @dragover.prevent="isDragging = true"
       @dragleave="isDragging = false"

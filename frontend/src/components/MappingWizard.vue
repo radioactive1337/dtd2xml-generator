@@ -1,9 +1,9 @@
 <template>
-  <div v-if="open" class="wizard-overlay" @keydown.escape.window="close">
+  <div v-if="open" class="wizard-overlay" v-dialog-focus="close">
     <div class="wizard-dialog" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
       <div class="wizard-header">
         <h3 id="wizard-title">{{ isEditMode ? 'Изменить маппинг' : 'Добавить маппинг' }}</h3>
-        <button class="btn-icon-remove" title="Закрыть" @click="close">×</button>
+        <button class="btn-icon-remove" aria-label="Закрыть" title="Закрыть" @click="close">×</button>
       </div>
 
       <div class="wizard-steps">
@@ -69,6 +69,7 @@
               <option v-for="a in dbAliases" :key="a" :value="a">{{ a }}</option>
             </select>
           </div>
+          <p v-if="!dbAliases.length" class="wizard-hint">Подключения к БД задаёт администратор.</p>
           <label>SQL-запрос</label>
           <textarea
             v-model="draft.query"
@@ -108,7 +109,7 @@
               :disabled="!canAutoMap || autoMapLoading"
               @click="autoMap"
             >
-              {{ autoMapLoading ? 'Сопоставление…' : 'Автосопоставление (AI)' }}
+              {{ autoMapLoading ? 'Сопоставление…' : 'Автосопоставление (ИИ)' }}
             </button>
             <button
               class="btn-secondary"
@@ -143,7 +144,7 @@
                 :title="dtdDocPlainText(attributeDoc(field.xml_attr))"
                 placeholder="Атрибут XML"
               />
-              <button class="btn-icon-remove" title="Удалить" @click="removeField(fi)">×</button>
+              <button class="btn-icon-remove" aria-label="Удалить поле" title="Удалить" @click="removeField(fi)">×</button>
             </div>
             <DtdDocBlock
               v-if="attributeDoc(field.xml_attr)"
@@ -403,7 +404,7 @@ function autoMapHintForMatcher(matcher) {
     return 'Сопоставлено через AI по документации DTD.'
   }
   if (matcher === 'unavailable') {
-    return 'LLM не настроен — использовано локальное сопоставление.'
+    return 'Модель ИИ не настроена — использовано локальное сопоставление.'
   }
   return 'Использовано локальное сопоставление по именам полей.'
 }
@@ -535,7 +536,7 @@ function finish() {
   flex-direction: column;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   box-shadow: 0 8px 32px color-mix(in srgb, var(--text) 20%, transparent);
 }
 
@@ -564,7 +565,7 @@ function finish() {
   background: none;
   border: 1px solid transparent;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   padding: 3px 8px;
   cursor: pointer;
@@ -600,7 +601,7 @@ function finish() {
 }
 
 .wizard-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   margin: 0;
 }
@@ -638,7 +639,7 @@ function finish() {
 
 .review-query {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -649,10 +650,10 @@ function finish() {
 }
 
 .preview-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 
 .preview-badge.ok {
@@ -726,7 +727,7 @@ function finish() {
 }
 
 .attr-docs-list code {
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 2px;
 }
 
@@ -738,7 +739,7 @@ function finish() {
 }
 
 .attr-docs-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
   margin: 0 0 6px;
@@ -759,7 +760,7 @@ function finish() {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
   align-items: start;
 }
@@ -776,7 +777,7 @@ function finish() {
 }
 
 .label-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   font-weight: 400;
 }

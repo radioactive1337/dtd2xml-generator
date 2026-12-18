@@ -1,3 +1,4 @@
+import { exactElement } from './elementFilter'
 import { describe, expect, it } from 'vitest'
 import { filterElements, resolveElementName } from './elementFilter'
 
@@ -40,4 +41,11 @@ describe('qualified DTD names', () => {
   it('resolves local name to qualified element', () => {
     expect(resolveElementName('add-object', qualified)).toBe('cs:add-object')
   })
+})
+
+it('requires the full case-sensitive name even for a unique local match', () => {
+  const names = ['ns:PayDoc']
+  expect(exactElement('Pay', names)).toBe('')
+  expect(exactElement('PayDoc', names)).toBe('')
+  expect(exactElement('ns:PayDoc', names)).toBe('ns:PayDoc')
 })

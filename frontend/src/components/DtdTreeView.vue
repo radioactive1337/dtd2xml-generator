@@ -136,6 +136,10 @@ defineExpose({ applyXmlElementPaths, revealElement })
 
 <style scoped>
 .tree-view {
+  padding: 8px 0 0;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   min-width: 0;

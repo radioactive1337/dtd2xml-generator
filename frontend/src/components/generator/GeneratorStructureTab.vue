@@ -3,17 +3,23 @@
     <div class="field">
       <label>Корневой элемент</label>
       <ElementPicker
+        strict
+        label="Корневой элемент"
+        :key="schemaId"
+        :error="rootQuery && !rootElement ? 'Выберите точное имя из DTD или подтвердите вариант клавишей Enter' : ''"
+        :invalid="!!rootQuery && !rootElement"
+        @search="rootQuery = $event"
         :model-value="rootElement"
         :elements="elements"
         :element-docs="elementDocs"
-        placeholder="Имя элемента (введите или выберите из списка)"
+        placeholder="Введите имя или выберите из списка"
         @update:model-value="$emit('update:rootElement', $event)"
       />
     </div>
 
     <div class="field">
       <label>Режим сборки</label>
-      <div class="mode-segment" role="radiogroup" aria-label="Режим сборки">
+      <div class="mode-segment" role="radiogroup" v-tab-keys aria-label="Режим сборки">
         <button
           v-for="m in modes"
           :key="m.value"
@@ -45,7 +51,7 @@
           v-model="treeSearchQuery"
           :elements="elements"
           :element-docs="elementDocs"
-          placeholder="Имя элемента (введите или выберите из списка)"
+          placeholder="Введите имя или выберите из списка"
           @confirm="onTreeSearch"
         />
         <p v-if="treeSearchError" class="tree-search-error">{{ treeSearchError }}</p>
@@ -91,9 +97,13 @@ defineEmits([
 const modes = [
   { value: 'minimal', label: 'Минимальный' },
   { value: 'maximal', label: 'Максимальный' },
-  { value: 'custom', label: 'Свой' },
+  { value: 'custom', label: 'Вручную' },
 ]
 
+const rootQuery = ref('')
+watch(() => [props.schemaId, props.rootElement], ([, name], [oldSchema]) => {
+  if (name || oldSchema !== props.schemaId) rootQuery.value = ''
+})
 const dtdTreeRef = ref(null)
 const treeSearchQuery = ref('')
 const treeSearchError = ref('')
@@ -130,8 +140,7 @@ defineExpose({ dtdTreeRef })
 .structure-tab {
   min-height: 0;
   min-width: 0;
-  flex: 1 1 0;
-  overflow: hidden;
+  flex: 1 0 auto;
 }
 
 .field {
@@ -153,7 +162,7 @@ defineExpose({ dtdTreeRef })
 
 .mode-seg-btn {
   flex: 1;
-  padding: 6px 12px;
+  padding: 6px 3px;
   border: none;
   border-radius: 0;
   border-right: 1px solid var(--border);
@@ -191,14 +200,14 @@ defineExpose({ dtdTreeRef })
 }
 
 .tree-search-error {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--danger);
   margin: 0;
 }
 
 .structure-tree-host {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 270px;
+  min-height: 270px;
   min-width: 0;
   display: flex;
   flex-direction: column;

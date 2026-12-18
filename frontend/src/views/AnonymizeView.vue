@@ -1,135 +1,139 @@
 <template>
-  <div class="anon-page">
-    <div class="anon-left" :style="{ width: leftWidth + 'px' }">
-      <div class="card anon-card">
-        <div class="steps" role="tablist" aria-label="Шаги анонимизации">
-          <button
-            v-for="tab in tabs"
-            :id="`anon-tab-${tab.id}`"
-            :key="tab.id"
-            type="button"
-            role="tab"
-            class="step"
-            :class="{ active: activeTab === tab.id }"
-            :aria-selected="activeTab === tab.id"
-            @click="activeTab = tab.id"
-          >
-            <span v-if="tab.num" class="step-num">{{ tab.num }}</span>
-            {{ tab.label }}
-            <span v-if="tab.badge" class="step-badge" :class="tab.badgeTone">{{ tab.badge }}</span>
-          </button>
-        </div>
-
-        <div class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
-          <AnonymizeSettings v-show="activeTab === 'prepare'" :ctx="ctx" />
-
-          <div v-show="activeTab === 'check'" class="check-tab">
-            <div class="subtabs">
-              <button
-                type="button"
-                class="subtab"
-                :class="{ active: checkTab === 'findings' }"
-                @click="checkTab = 'findings'"
-              >
-                Находки
-                <span v-if="ctx.analysis" class="step-badge">{{ ctx.analysis.stats.replace }}</span>
-              </button>
-              <button
-                type="button"
-                class="subtab"
-                :class="{ active: checkTab === 'queue' }"
-                @click="checkTab = 'queue'"
-              >
-                Не классифицировано
-                <span
-                  v-if="ctx.analysis"
-                  class="step-badge"
-                  :class="{ warn: ctx.analysis.stats.unclassified_suspicious > 0 }"
-                >
-                  {{ ctx.analysis.stats.unclassified }}
-                </span>
-              </button>
-            </div>
-            <p v-if="ctx.analyzeError" class="error-msg">{{ ctx.analyzeError }}</p>
-            <AnonymizeFindings v-show="checkTab === 'findings'" :ctx="ctx" @go-to-line="goToSourceLine" />
-            <AnonymizeQueue v-show="checkTab === 'queue'" :ctx="ctx" @go-to-line="goToSourceLine" />
+  <div class="workspace">
+    <PaneSwitch v-if="narrow" v-model="showXml" />
+    <div class="anon-page">
+      <div v-show="leftVisible" class="anon-left" :style="{ width: leftWidth + 'px' }">
+        <div class="card anon-card">
+          <div class="steps" role="tablist" v-tab-keys aria-label="Шаги анонимизации">
+            <button
+              v-for="tab in tabs"
+              :id="`anon-tab-${tab.id}`"
+              :key="tab.id"
+              type="button"
+              role="tab"
+              class="step"
+              :class="{ active: activeTab === tab.id }"
+              :aria-selected="activeTab === tab.id"
+              @click="activeTab = tab.id"
+            >
+              <span v-if="tab.num" class="step-num">{{ tab.num }}</span>
+              {{ tab.label }}
+              <span v-if="tab.badge" class="step-badge" :class="tab.badgeTone">{{ tab.badge }}</span>
+            </button>
           </div>
 
-          <AnonymizeReport
-            v-show="activeTab === 'result'"
-            :ctx="ctx"
-            @go-to-line="goToResultLine"
-            @open-queue="openQueue"
+          <div class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
+            <AnonymizeSettings v-show="activeTab === 'prepare'" :ctx="ctx" />
+
+            <div v-show="activeTab === 'check'" class="check-tab">
+              <div class="subtabs" v-tab-keys>
+                <button
+                  type="button"
+                  class="subtab"
+                  :class="{ active: checkTab === 'findings' }"
+                  @click="checkTab = 'findings'"
+                >
+                  Находки
+                  <span v-if="ctx.analysis" class="step-badge">{{ ctx.analysis.stats.replace }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="subtab"
+                  :class="{ active: checkTab === 'queue' }"
+                  @click="checkTab = 'queue'"
+                >
+                  Не классифицировано
+                  <span
+                    v-if="ctx.analysis"
+                    class="step-badge"
+                    :class="{ warn: ctx.analysis.stats.unclassified_suspicious > 0 }"
+                  >
+                    {{ ctx.analysis.stats.unclassified }}
+                  </span>
+                </button>
+              </div>
+              <p v-if="ctx.analyzeError" class="error-msg">{{ ctx.analyzeError }}</p>
+              <AnonymizeFindings v-show="checkTab === 'findings'" :ctx="ctx" @go-to-line="goToSourceLine" />
+              <AnonymizeQueue v-show="checkTab === 'queue'" :ctx="ctx" @go-to-line="goToSourceLine" />
+            </div>
+
+            <AnonymizeReport
+              v-show="activeTab === 'result'"
+              :ctx="ctx"
+              @go-to-line="goToResultLine"
+              @open-queue="openQueue"
+            />
+
+            <AnonymizeRulesPanel v-show="activeTab === 'rules'" :ctx="ctx" />
+          </div>
+
+          <div class="footer">
+            <p v-if="ctx.analyzing" class="footer-hint">Анализ…</p>
+            <p v-else-if="ctx.analysis && ctx.analysis.stats.unclassified_suspicious" class="footer-hint warn">
+              Подозрительных неклассифицированных полей: {{ ctx.analysis.stats.unclassified_suspicious }}
+            </p>
+            <button
+              type="button"
+              class="btn-primary run"
+              :disabled="!ctx.hasSource || ctx.applying || ctx.analyzing"
+              :title="!ctx.hasSource ? 'Добавьте исходный XML' : ctx.analyzing ? 'Дождитесь анализа' : ''"
+              @click="run"
+            >
+              {{ ctx.applying ? 'Анонимизация…' : 'Анонимизировать' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-divider" title="Потяните для изменения ширины" @mousedown.prevent="startResize" />
+
+      <div v-show="rightVisible" class="anon-right">
+        <div class="right-head">
+          <div class="view-tabs" v-tab-keys>
+            <button type="button" class="view-tab" :class="{ active: view === 'source' }" @click="view = 'source'">
+              Исходный XML
+            </button>
+            <button
+              type="button"
+              class="view-tab"
+              :class="{ active: view === 'result' }"
+              :disabled="!ctx.result" :title="!ctx.result ? 'Сначала запустите анонимизацию' : ''"
+              @click="view = 'result'"
+            >
+              Результат
+            </button>
+          </div>
+          <template v-if="view === 'result' && ctx.result">
+            <button
+              type="button"
+              class="btn-secondary btn-sm"
+              :title="ctx.showOriginal ? 'Скрыть оригинал' : 'Показать оригинал рядом с результатом (на экране будут реальные данные)'"
+              @click="ctx.showOriginal = !ctx.showOriginal"
+            >
+              {{ ctx.showOriginal ? 'Скрыть оригинал' : 'Сравнить с оригиналом' }}
+            </button>
+          </template>
+          <span v-if="ctx.result" class="badge" :class="`tone-${ctx.status.tone}`">{{ ctx.status.label }}</span>
+          <span v-if="ctx.resultStale" class="badge tone-muted">устарел</span>
+        </div>
+
+        <div class="editor-wrap">
+          <AnonymizeMonaco
+            v-if="view === 'source'"
+            ref="sourceEditor"
+            mode="edit"
+            :model-value="ctx.sourceXml"
+            placeholder="Вставьте XML или импортируйте файл"
+            @update:model-value="ctx.onSourceEdited"
           />
-
-          <AnonymizeRulesPanel v-show="activeTab === 'rules'" :ctx="ctx" />
+          <AnonymizeMonaco
+            v-else
+            ref="resultEditor"
+            :mode="ctx.showOriginal ? 'diff' : 'view'"
+            :model-value="ctx.resultXml"
+            :original="ctx.sourceXml"
+          />
         </div>
-
-        <div class="footer">
-          <p v-if="ctx.analyzing" class="footer-hint">Анализ…</p>
-          <p v-else-if="ctx.analysis && ctx.analysis.stats.unclassified_suspicious" class="footer-hint warn">
-            Подозрительных неклассифицированных полей: {{ ctx.analysis.stats.unclassified_suspicious }}
-          </p>
-          <button
-            type="button"
-            class="btn-primary run"
-            :disabled="!ctx.hasSource || ctx.applying || ctx.analyzing"
-            @click="run"
-          >
-            {{ ctx.applying ? 'Анонимизация…' : 'Анонимизировать' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-divider" title="Потяните для изменения ширины" @mousedown.prevent="startResize" />
-
-    <div class="anon-right">
-      <div class="right-head">
-        <div class="view-tabs">
-          <button type="button" class="view-tab" :class="{ active: view === 'source' }" @click="view = 'source'">
-            Исходный XML
-          </button>
-          <button
-            type="button"
-            class="view-tab"
-            :class="{ active: view === 'result' }"
-            :disabled="!ctx.result"
-            @click="view = 'result'"
-          >
-            Результат
-          </button>
-        </div>
-        <template v-if="view === 'result' && ctx.result">
-          <button
-            type="button"
-            class="btn-secondary btn-sm"
-            :title="ctx.showOriginal ? 'Скрыть оригинал' : 'Показать оригинал рядом с результатом (на экране будут реальные данные)'"
-            @click="ctx.showOriginal = !ctx.showOriginal"
-          >
-            {{ ctx.showOriginal ? 'Скрыть оригинал' : 'Сравнить с оригиналом' }}
-          </button>
-        </template>
-        <span v-if="ctx.result" class="badge" :class="`tone-${ctx.status.tone}`">{{ ctx.status.label }}</span>
-        <span v-if="ctx.resultStale" class="badge tone-muted">устарел</span>
-      </div>
-
-      <div class="editor-wrap">
-        <AnonymizeMonaco
-          v-if="view === 'source'"
-          ref="sourceEditor"
-          mode="edit"
-          :model-value="ctx.sourceXml"
-          placeholder="Вставьте XML реального человека (Ctrl+V) или нажмите «Импорт .xml» слева.&#10;Данные остаются в памяти этой страницы и не сохраняются."
-          @update:model-value="ctx.onSourceEdited"
-        />
-        <AnonymizeMonaco
-          v-else
-          ref="resultEditor"
-          :mode="ctx.showOriginal ? 'diff' : 'view'"
-          :model-value="ctx.resultXml"
-          :original="ctx.sourceXml"
-        />
       </div>
     </div>
   </div>
@@ -139,6 +143,8 @@
 defineOptions({ name: 'AnonymizeView' })
 
 import { computed, nextTick, ref, watch } from 'vue'
+import PaneSwitch from '../components/PaneSwitch.vue'
+import { useGeneratorLayout } from '../composables/generator/useGeneratorLayout'
 import AnonymizeMonaco from '../components/anonymize/AnonymizeMonaco.vue'
 import AnonymizeSettings from '../components/anonymize/AnonymizeSettings.vue'
 import AnonymizeFindings from '../components/anonymize/AnonymizeFindings.vue'
@@ -155,7 +161,8 @@ const view = ref('source')
 const sourceEditor = ref(null)
 const resultEditor = ref(null)
 
-const leftWidth = ref(500)
+const { leftWidth, narrow, showXml, leftVisible, rightVisible, startHResize: startResize } =
+  useGeneratorLayout('xml-anon-panel-width')
 
 const tabs = computed(() => {
   const stats = ctx.analysis?.stats
@@ -218,30 +225,19 @@ function openQueue() {
 }
 
 async function goToSourceLine(line) {
+  showXml.value = true
   view.value = 'source'
   await nextTick()
   sourceEditor.value?.goToLine(line)
 }
 
 async function goToResultLine(line) {
+  showXml.value = true
   view.value = 'result'
   await nextTick()
   resultEditor.value?.goToLine(line)
 }
 
-function startResize(event) {
-  const startX = event.clientX
-  const startWidth = leftWidth.value
-  const onMove = (e) => {
-    leftWidth.value = Math.min(800, Math.max(420, startWidth + e.clientX - startX))
-  }
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-  }
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
-}
 </script>
 
 <style scoped>
@@ -257,7 +253,8 @@ function startResize(event) {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  min-width: 420px;
+  min-width: 0;
+  container-type: inline-size;
   height: 100%;
 }
 
@@ -267,6 +264,8 @@ function startResize(event) {
   display: flex;
   flex-direction: column;
   padding: 0;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
 }
 
@@ -305,7 +304,7 @@ function startResize(event) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   border-radius: 50%;
   background: var(--surface2);
   border: 1px solid var(--border);
@@ -313,9 +312,9 @@ function startResize(event) {
 
 .step-badge {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--border);
   color: var(--text-muted);
 }
@@ -420,7 +419,8 @@ function startResize(event) {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  padding: 6px;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
@@ -450,8 +450,8 @@ function startResize(event) {
 
 .badge {
   padding: 2px 9px;
-  font-size: 11px;
-  border-radius: 10px;
+  font-size: 12px;
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   color: var(--text-muted);
 }
@@ -473,21 +473,13 @@ function startResize(event) {
   flex-direction: column;
 }
 
-@media (max-width: 900px) {
-  .anon-page {
-    flex-direction: column;
-    overflow-y: auto;
-  }
-  .anon-left {
-    width: 100% !important;
-    min-width: 0;
-    height: auto;
-  }
-  .col-divider {
-    display: none;
-  }
-  .anon-right {
-    min-height: 420px;
-  }
+@container (max-width: 470px) {
+  .steps { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .subtabs, .footer { flex-wrap: wrap; }
+  .tab-body { padding: 10px; }
+}
+@media (width < 900px) {
+  .anon-left { width: 100% !important; }
+  .col-divider { display: none; }
 }
 </style>

@@ -1,28 +1,45 @@
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { useWindowSize } from '@vueuse/core'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 
 const LEFT_PANEL_WIDTH_KEY = 'xml-gen-left-panel-width'
-const LEFT_MIN = 490
+const LEFT_MIN = 340
 const LEFT_MAX = 960
 
-function readLeftPanelWidth() {
+function readLeftPanelWidth(key) {
   try {
-    const stored = parseInt(localStorage.getItem(LEFT_PANEL_WIDTH_KEY), 10)
+    const stored = parseInt(localStorage.getItem(key), 10)
     if (!Number.isNaN(stored)) {
       return Math.max(LEFT_MIN, Math.min(LEFT_MAX, stored))
     }
   } catch {
     // ignore storage errors
   }
-  return LEFT_MIN
+  return 432
 }
 
-export function useGeneratorLayout() {
-  const leftWidth = ref(readLeftPanelWidth())
+export function panelWidth(preferred, viewport) {
+  const available = viewport >= 1200 ? viewport - 610 : viewport * 0.45
+  return Math.round(Math.max(LEFT_MIN, Math.min(preferred, LEFT_MAX, available)))
+}
+
+export function useGeneratorLayout(key = LEFT_PANEL_WIDTH_KEY) {
+  const { width } = useWindowSize()
+  const preferred = ref(readLeftPanelWidth(key))
+  const leftWidth = computed(() => panelWidth(preferred.value, width.value))
+  const narrow = computed(() => width.value < 900)
+  const showXml = ref(false)
+  const collapsed = ref(false)
+  const leftVisible = computed(() => narrow.value ? !showXml.value : !collapsed.value)
+  const rightVisible = computed(() => !narrow.value || showXml.value)
+  function togglePanel() {
+    if (narrow.value) showXml.value = !showXml.value
+    else collapsed.value = !collapsed.value
+  }
   const dtdCollapsed = ref(false)
 
-  watch(leftWidth, (val) => {
+  watch(preferred, (val) => {
     try {
-      localStorage.setItem(LEFT_PANEL_WIDTH_KEY, String(val))
+      localStorage.setItem(key, String(val))
     } catch {
       // ignore storage errors
     }
@@ -45,7 +62,7 @@ export function useGeneratorLayout() {
   function onResizeMove(e) {
     if (activeResize === 'h') {
       const delta = e.clientX - resizeStartX
-      leftWidth.value = Math.max(LEFT_MIN, Math.min(LEFT_MAX, resizeStartVal + delta))
+      preferred.value = panelWidth(resizeStartVal + delta, width.value)
     }
   }
 
@@ -59,5 +76,5 @@ export function useGeneratorLayout() {
 
   onBeforeUnmount(stopResize)
 
-  return { leftWidth, dtdCollapsed, startHResize, stopResize }
+  return { narrow, showXml, leftVisible, rightVisible, togglePanel, leftWidth, dtdCollapsed, startHResize, stopResize }
 }

@@ -1,8 +1,15 @@
+import { cpSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    name: 'local-monaco',
+    apply: 'build',
+    writeBundle({ dir }) {
+      cpSync('node_modules/monaco-editor/min/vs', `${dir}/assets/vs`, { recursive: true })
+    },
+  }],
   server: {
     port: 5173,
     proxy: {

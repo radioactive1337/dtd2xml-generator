@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import {
   deletePersonalDocument,
   getSharedStatus,
@@ -14,9 +14,11 @@ import {
   pushDocumentToGit,
   renamePersonalFolder,
   savePersonalDocument,
+  updatePersonalDocument,
   shareDocument,
   syncSharedLibrary,
 } from '../api/xmlLibrary'
+import { documentDialogs } from './documentDialogs'
 import { translateApiError } from '../utils/apiErrors'
 
 export function useXmlLibrary({ onLoadDocument } = {}) {
@@ -29,53 +31,49 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
   const syncing = ref(false)
   const gitPushing = ref(false)
   const syncStatus = ref(null)
-  const libraryError = ref('')
-  const loading = ref(false)
-
-  async function refreshSharedStatus() {
-    try {
-      syncStatus.value = await getSharedStatus()
-    } catch (err) {
-      syncStatus.value = { enabled: false }
-      libraryError.value = translateApiError(err?.message || String(err))
-    }
-  }
+  const sharedError = ref('')
+  const personalError = ref('')
+  const sharedLoading = ref(false)
+  const personalLoading = ref(false)
+  const loading = computed(() => activeScope.value === 'shared' ? sharedLoading.value : personalLoading.value)
+  const libraryError = computed(() => activeScope.value === 'shared' ? sharedError.value : personalError.value)
+  let sharedSequence = 0
 
   async function refreshSharedCategories() {
-    libraryError.value = ''
-    loading.value = true
+    const seq = ++sharedSequence
+    sharedError.value = ''
+    sharedLoading.value = true
     try {
-      await refreshSharedStatus()
-      if (!syncStatus.value?.enabled) {
-        sharedCategories.value = []
-        return
-      }
-      sharedCategories.value = await listSharedCategories()
+      const status = await getSharedStatus()
+      if (seq !== sharedSequence) return
+      syncStatus.value = status
+      const categories = status.enabled && status.configured ? await listSharedCategories() : []
+      if (seq === sharedSequence) sharedCategories.value = categories
     } catch (err) {
-      libraryError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
+      if (seq !== sharedSequence) return
+      sharedError.value = 'Не удалось загрузить эталоны. ' + translateApiError(err.message)
       sharedCategories.value = []
+      syncStatus.value = null
     } finally {
-      loading.value = false
+      if (seq === sharedSequence) sharedLoading.value = false
     }
   }
 
   async function loadCategoryDocuments(category) {
-    libraryError.value = ''
     selectedCategory.value = category
-    loading.value = true
     try {
-      sharedDocuments.value = await listSharedDocuments(category)
+      const docs = await listSharedDocuments(category)
+      if (selectedCategory.value === category) sharedDocuments.value = docs
+      return docs
     } catch (err) {
-      libraryError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
-      sharedDocuments.value = []
-    } finally {
-      loading.value = false
+      sharedError.value = 'Не удалось загрузить категорию. ' + translateApiError(err.message)
+      return []
     }
   }
 
   async function syncFromGit() {
     if (syncing.value) return
-    libraryError.value = ''
+    sharedError.value = ''
     syncing.value = true
     try {
       const result = await syncSharedLibrary()
@@ -93,7 +91,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
       }
       return result
     } catch (err) {
-      libraryError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
+      sharedError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
       throw err
     } finally {
       syncing.value = false
@@ -109,7 +107,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     acknowledgeWarnings = false,
   }) {
     if (gitPushing.value) return
-    libraryError.value = ''
+    sharedError.value = ''
     gitPushing.value = true
     try {
       const result = await pushDocumentToGit({
@@ -132,35 +130,38 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     }
   }
 
+  let personalSequence = 0
   async function reloadPersonalLibrary() {
+    const seq = ++personalSequence
     const [docs, folders] = await Promise.all([
       listPersonalDocuments(),
       listPersonalFolders(),
     ])
+    if (seq !== personalSequence) return
     personalDocuments.value = docs
     personalFolders.value = folders
   }
 
   async function refreshPersonalDocuments() {
-    libraryError.value = ''
-    loading.value = true
+    personalError.value = ''
+    personalLoading.value = true
     try {
       await reloadPersonalLibrary()
     } catch (err) {
-      libraryError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
+      personalError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
       personalDocuments.value = []
       personalFolders.value = []
     } finally {
-      loading.value = false
+      personalLoading.value = false
     }
   }
 
   function reportLibraryError(err) {
-    libraryError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
+    personalError.value = translateApiError(err?.response?.data?.detail || err?.message || String(err))
   }
 
   async function createFolder(name) {
-    libraryError.value = ''
+    personalError.value = ''
     try {
       personalFolders.value = await createPersonalFolder(name)
     } catch (err) {
@@ -170,7 +171,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
   }
 
   async function renameFolder(name, nextName) {
-    libraryError.value = ''
+    personalError.value = ''
     try {
       await renamePersonalFolder(name, nextName)
       await reloadPersonalLibrary()
@@ -181,7 +182,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
   }
 
   async function removeFolder(name) {
-    libraryError.value = ''
+    personalError.value = ''
     try {
       await deletePersonalFolder(name)
       await reloadPersonalLibrary()
@@ -192,7 +193,7 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
   }
 
   async function moveDocumentToFolder(name, folder) {
-    libraryError.value = ''
+    personalError.value = ''
     try {
       await movePersonalDocument(name, folder)
       await reloadPersonalLibrary()
@@ -202,36 +203,64 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     }
   }
 
-  async function openSharedDocument(category, docId) {
-    const doc = await loadSharedDocument(category, docId)
-    await loadIntoEditor(doc.xml_text)
-    return doc
+  let openSequence = 0
+
+  async function openDocument(origin, request) {
+    const seq = ++openSequence
+    const loadError = origin === 'shared' ? sharedError : personalError
+    loadError.value = ''
+    try {
+      const doc = await request
+      if (seq === openSequence) await loadIntoEditor(doc.xml_text, origin, doc)
+      return doc
+    } catch (error) {
+      if (seq === openSequence) loadError.value = error.message
+    }
   }
 
-  async function openPersonalDocument(name) {
-    const doc = await loadPersonalDocument(name)
-    await loadIntoEditor(doc.xml_text)
-    return doc
+  function openSharedDocument(category, docId) {
+    return openDocument('shared', loadSharedDocument(category, docId))
+  }
+
+  function openPersonalDocument(name) {
+    return openDocument('personal', loadPersonalDocument(name))
   }
 
   async function saveCurrentDocument({
-    name,
-    schemaId,
-    xmlText,
-    description = '',
-    category = 'free-document',
-    folder = '',
+    name, schemaId, xmlText, description = '', record = null, asCopy = false, allowed = () => true,
   }) {
-    const payload = {
-      name: name.trim(),
-      schema_id: schemaId || '',
-      category,
-      folder: folder || '',
-      description: description.trim(),
-      xml_text: xmlText,
+    const dialogs = documentDialogs.value
+    const meta = personalDocuments.value.find(d => d.name === record?.name) || record
+    async function write(fields, replace) {
+      if (!allowed()) throw new Error('Результат изменился. Повторите проверку.')
+      const payload = {
+        category: 'free-document', schema_id: schemaId || '', ...fields, xml_text: xmlText,
+      }
+      return replace ? updatePersonalDocument(payload.name, payload) : savePersonalDocument(payload)
     }
-    const saved = await savePersonalDocument(payload)
-    await refreshPersonalDocuments()
+
+    let saved
+    let error = ''
+    if (meta && !asCopy) {
+      try {
+        saved = await write(meta, true)
+      } catch (e) {
+        error = e.response?.status === 404
+          ? 'Документ удалён. Сохраните его как новый.'
+          : e.message
+      }
+    }
+    if (!saved) {
+      saved = await dialogs.open({
+        name: meta?.name || name, description: meta?.description || description,
+        folder: meta?.folder || '', folders: personalFolders.value, error, write,
+      })
+    }
+    if (!saved) return false
+    dialogs.notify('Сохранено в библиотеку · ' + saved.name)
+    reloadPersonalLibrary().catch(() => {
+      dialogs.notify('Документ сохранён. Не удалось обновить список документов.')
+    })
     return saved
   }
 
@@ -271,9 +300,9 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     return result
   }
 
-  async function loadIntoEditor(xmlText) {
+  async function loadIntoEditor(xmlText, origin, doc) {
     if (onLoadDocument) {
-      await onLoadDocument(xmlText)
+      await onLoadDocument(xmlText, origin, doc)
     }
   }
 
@@ -288,8 +317,8 @@ export function useXmlLibrary({ onLoadDocument } = {}) {
     gitPushing,
     syncStatus,
     libraryError,
+    personalError,
     loading,
-    refreshSharedStatus,
     refreshSharedCategories,
     loadCategoryDocuments,
     syncFromGit,

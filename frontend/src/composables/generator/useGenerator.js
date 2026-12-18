@@ -10,6 +10,7 @@ import { extractPushWarnings } from '../../utils/gitPushWarnings'
 import { useGenerationHistory } from '../useGenerationHistory'
 import { useXmlLibrary } from '../useXmlLibrary'
 import { useAnonymizeHandoff } from '../useAnonymizeHandoff'
+import { allowReplacement, logoutGuard } from '../documentDialogs'
 import { useGeneratorLayout } from './useGeneratorLayout'
 import { useGeneratorTabs, leftTabs } from './useGeneratorTabs'
 import { useGeneratorMapping } from './useGeneratorMapping'
@@ -22,6 +23,7 @@ import { usesDbFill } from '../../utils/fillStrategies'
 export function useGenerator() {
   const error = ref('')
   const fillStrategy = ref('ai')
+  const structureKey = ref(0)
   const structureTabRef = ref(null)
   const generatorRef = ref(null)
   const generating = ref(false)
@@ -30,7 +32,8 @@ export function useGenerator() {
 
   const isHybridStrategy = computed(() => usesDbFill(fillStrategy.value))
 
-  const { leftWidth, dtdCollapsed, startHResize } = useGeneratorLayout()
+  const layout = useGeneratorLayout()
+  const { dtdCollapsed } = layout
   const schema = useGeneratorSchema()
 
   const mapping = useGeneratorMapping({
@@ -72,11 +75,15 @@ export function useGenerator() {
     fillStrategy,
   })
 
-  async function onLoadLibraryDocument(xmlText) {
+  async function onLoadLibraryDocument(xmlText, origin = 'anonymized', doc = {}) {
+    if (!await canReplace('Заменить текущий XML')) return
     xml.clearGenerationState()
-    await xml.setProgrammaticXml(xmlText, { dirty: true })
+    await xml.setProgrammaticXml(xmlText, {
+      origin, name: doc.name || doc.filename, record: origin === 'personal' ? doc : null,
+    })
     if (schema.schemaId.value) {
       await xml.syncFromPastedXml(xmlText)
+      actions.scheduleInlineValidation()
     }
   }
 
@@ -95,7 +102,7 @@ export function useGenerator() {
   const loadingCategory = ref(null)
 
   const canSaveLibraryDocument = computed(
-    () => Boolean(xml.getEditorXmlText()?.trim() || xml.xmlText.value?.trim()),
+    () => !!xml.xmlText.value.trim(),
   )
 
   const gitPushEnabled = computed(() => {
@@ -137,7 +144,7 @@ export function useGenerator() {
     }
     gitPushMessage.value = ''
     gitPushError.value = ''
-    if (!acknowledgeWarnings) clearGitPushWarnings()
+    clearGitPushWarnings()
     try {
       const result = await xmlLibrary.pushToGit({
         rootElement,
@@ -173,10 +180,10 @@ export function useGenerator() {
   async function handleLibraryExpandCategory(category) {
     loadingCategory.value = category
     try {
-      await xmlLibrary.loadCategoryDocuments(category)
+      const docs = await xmlLibrary.loadCategoryDocuments(category)
       categoryDocuments.value = {
         ...categoryDocuments.value,
-        [category]: [...xmlLibrary.sharedDocuments.value],
+        [category]: [...docs],
       }
     } finally {
       loadingCategory.value = null
@@ -192,22 +199,38 @@ export function useGenerator() {
     }
   }
 
-  async function handleLibrarySave({ name, description, folder = '' }) {
-    const xmlText = xml.getEditorXmlText() || xml.xmlText.value || ''
+  const saving = ref(false)
+
+  async function handleLibrarySave(asCopy = false) {
+    if (saving.value || !canSaveLibraryDocument.value) return false
+    const revision = xml.documentRevision.value
+    saving.value = true
     try {
-      await xmlLibrary.saveCurrentDocument({
-        name,
+      const saved = await xmlLibrary.saveCurrentDocument({
+        name: (xml.documentName.value || schema.rootElement.value || 'document').replace(/\.xml$/i, '').replaceAll(':', '-'),
         schemaId: schema.schemaId.value,
-        xmlText,
-        description,
-        folder,
+        xmlText: xml.getEditorXmlText(),
+        record: xml.personalRecord.value,
+        asCopy,
       })
-    } catch (err) {
-      xmlLibrary.libraryError.value = translateApiError(
-        err?.response?.data?.detail || err?.message || String(err),
-      )
+      return !!saved && xml.markSaved(revision, saved)
+    } finally {
+      saving.value = false
     }
   }
+
+  function canReplace(action, reset = false) {
+    return !saving.value && allowReplacement(xml, handleLibrarySave, action, reset)
+  }
+
+  function warnBeforeUnload(event) {
+    if (!xml.xmlDirty.value) return
+    event.preventDefault()
+    event.returnValue = true
+  }
+
+  logoutGuard.value = () => canReplace('Выйти из аккаунта')
+  window.addEventListener('beforeunload', warnBeforeUnload)
 
   async function handleCreatePersonalFolder(name) {
     try {
@@ -245,7 +268,7 @@ export function useGenerator() {
     try {
       await xmlLibrary.removePersonalDocument(name)
     } catch (err) {
-      xmlLibrary.libraryError.value = err?.response?.data?.detail || err?.message || String(err)
+      xmlLibrary.personalError.value = err?.response?.data?.detail || err?.message || String(err)
     }
   }
 
@@ -318,6 +341,7 @@ export function useGenerator() {
   const actions = useGeneratorActions({
     schemaId: schema.schemaId,
     rootElement: schema.rootElement,
+    elements: schema.elements,
     mode: schema.mode,
     repeatCount: schema.repeatCount,
     repeatOverrides: schema.repeatOverrides,
@@ -329,6 +353,8 @@ export function useGenerator() {
     xmlText: xml.xmlText,
     documentRevision: xml.documentRevision,
     xmlDirty: xml.xmlDirty,
+    personalRecord: xml.personalRecord,
+    documentName: xml.documentName,
     buildInfo: xml.buildInfo,
     validationResult: xml.validationResult,
     xmlSyncHint: xml.xmlSyncHint,
@@ -341,10 +367,13 @@ export function useGenerator() {
     getEditorXmlText: xml.getEditorXmlText,
     setProgrammaticXml: xml.setProgrammaticXml,
     addHistoryEntry,
-    focusResultsTab: tabs.focusResultsTab,
   })
 
+  watch([xml.documentRevision, schema.schemaId], resetGitPushFeedback, { flush: 'sync' })
+
   const compare = useGeneratorCompare({
+    schemaId: schema.schemaId,
+    documentRevision: xml.documentRevision,
     getEditorXmlText: xml.getEditorXmlText,
     xmlEditorRef: xml.xmlEditorRef,
     llmAlias: mapping.llmAlias,
@@ -354,6 +383,7 @@ export function useGenerator() {
   const elementCountLabel = computed(() => formatElements(schema.dtdMeta.value.elementCount))
 
   async function onDtdUploaded(result) {
+    xml.documentRevision.value++
     await schema.applyDtdUpload(result)
     mapping.resetMappings()
     if (isHybridStrategy.value) await mapping.refreshMappingPresets()
@@ -364,17 +394,22 @@ export function useGenerator() {
     tabs.resetHybridTabSwitch()
 
     await nextTick()
-    const editorXml = xml.getEditorXmlText()?.trim()
-    if (editorXml) {
-      await xml.setProgrammaticXml(editorXml)
+    const editorXml = xml.getEditorXmlText()
+    if (editorXml?.trim()) {
       await xml.syncFromPastedXml(editorXml)
-      return
+      actions.scheduleInlineValidation()
     }
-    await xml.setProgrammaticXml('')
   }
 
-  async function onEditorClear() {
+  async function onEditorClear(reset = false) {
+    if (!await canReplace(reset ? 'Сбросить генератор' : 'Очистить документ', reset)) return
     await xml.onEditorClear()
+    if (!reset) return
+    structureKey.value++
+    fillStrategy.value = 'ai'
+    mapping.llmAlias.value = mapping.defaultLlmAlias.value || mapping.llmAliases.value[0] || ''
+    tabs.autoValidateAfterFill.value = true
+    tabs.preserveFilled.value = true
     clearAllDatalistState()
     error.value = ''
     schema.rootElement.value = ''
@@ -439,8 +474,7 @@ export function useGenerator() {
 
     await consumeAnonymizeHandoff()
 
-    await xmlLibrary.refreshSharedCategories()
-    await xmlLibrary.refreshPersonalDocuments()
+    await Promise.all([xmlLibrary.refreshSharedCategories(), xmlLibrary.refreshPersonalDocuments()])
   })
 
   // GeneratorView is kept alive — refresh aliases when returning from Settings
@@ -452,10 +486,14 @@ export function useGenerator() {
       return
     }
     refreshConnectionAliases()
+    xmlLibrary.refreshSharedCategories()
+    xmlLibrary.refreshPersonalDocuments()
     void consumeAnonymizeHandoff()
   })
 
   onBeforeUnmount(() => {
+    logoutGuard.value = null
+    window.removeEventListener('beforeunload', warnBeforeUnload)
     xml.dispose()
     mapping.dispose()
     actions.dispose()
@@ -464,10 +502,9 @@ export function useGenerator() {
 
   return {
     generatorRef,
+    structureKey,
     structureTabRef,
-    leftWidth,
-    dtdCollapsed,
-    startHResize,
+    ...layout,
     leftTabs,
     error,
     fillStrategy,
@@ -478,11 +515,9 @@ export function useGenerator() {
     removeHistoryEntry,
     clearGenerationHistory,
     onDtdUploaded,
-    restoreFromHistory: (entry) => xml.restoreFromHistory(entry, error),
     goToValidationError: xml.goToValidationError,
     goToFillWarning: xml.goToFillWarning,
     onEditorContentChange: xml.onEditorContentChange,
-    onXmlFileImported: xml.onXmlFileImported,
     onDocumentPaste: xml.onDocumentPaste,
     libraryActiveScope: xmlLibrary.activeScope,
     sharedCategories: xmlLibrary.sharedCategories,
@@ -529,6 +564,20 @@ export function useGenerator() {
     ...tabs,
     ...actions,
     ...compare,
+    saving,
+    async generate() {
+      if (actions.canGenerate.value && await canReplace('Сгенерировать XML заново')) await actions.generate()
+    },
+    async restoreFromHistory(entry) {
+      if (!entry?.xml_text || !await canReplace('Восстановить XML из истории')) return
+      await xml.restoreFromHistory(entry, error)
+      await actions.validate()
+    },
+    async onXmlFileImported(file) {
+      if (!await canReplace('Импортировать файл')) return
+      await xml.onXmlFileImported(file)
+      actions.scheduleInlineValidation()
+    },
     generating,
     filling,
     validating,

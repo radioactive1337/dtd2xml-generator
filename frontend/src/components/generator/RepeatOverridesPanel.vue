@@ -11,6 +11,7 @@
       <div class="default-row">
         <label class="default-label">По умолчанию</label>
         <input
+          aria-label="Число повторов по умолчанию"
           :value="repeatCount"
           type="number"
           min="1"
@@ -28,6 +29,7 @@
         <li v-for="row in overrideRows" :key="row.path" class="override-row">
           <span class="override-path" :title="row.path">{{ row.label }}</span>
           <input
+            :aria-label="'Повторы для ' + row.label"
             :value="row.count"
             type="number"
             min="1"
@@ -35,7 +37,7 @@
             class="count-input"
             @input="updateOverride(row.path, clampCount($event.target.value))"
           />
-          <button type="button" class="remove-btn" title="Убрать" @click="removeOverride(row.path)">
+          <button type="button" class="remove-btn" :aria-label="'Убрать ' + row.label" title="Убрать" @click="removeOverride(row.path)">
             ×
           </button>
         </li>
@@ -153,7 +155,7 @@ function addOverride() {
 <style scoped>
 .repeat-overrides {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--surface-2, var(--bg));
 }
 
@@ -175,7 +177,7 @@ function addOverride() {
 }
 
 .override-badge {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
