@@ -205,11 +205,38 @@ it('preserves the single document flow through generation, editing, validation, 
   expect(await allowReplacement(a, vi.fn(), 'Заменить XML')).toBe(false)
   expect(a.xmlText.value).toBe('<doc key="filled"/>')
   await a.onEditorClear()
-  expect(a.rootElement.value).toBe('doc')
-  await a.onEditorClear(true)
   expect(a.xmlText.value).toBe('')
+  expect(a.rootElement.value).toBe('doc')
+  a.onEditorContentChange('<doc key="keep"/>')
+  await a.onEditorClear(true)
+  expect(a.xmlText.value).toBe('<doc key="keep"/>')
+  expect(a.xmlDirty.value).toBe(true)
   expect(a.rootElement.value).toBe('')
   expect(a.mode.value).toBe('minimal')
+})
+
+it.each([false, true])('resets settings without rewriting the personal XML or its draft (dirty: %s)', async dirty => {
+  const record = { name: 'PayDoc', content_version: 'original' }
+  const doc = useGeneratorDocument(documentContext(), {
+    xmlText: '<doc/>', source: 'personal', documentName: record.name, personalRecord: record,
+    rootElement: 'doc', mode: 'maximal', repeatCount: 4, preserveFilled: false,
+  })
+  cleanups.push(doc.dispose)
+  if (dirty) doc.onEditorContentChange('<doc id="edited"/>')
+  const revision = doc.documentRevision.value
+  const text = doc.xmlText.value
+  const setValue = vi.fn()
+  doc.xmlEditorRef.value = { setValue }
+  doc.sqlMappings.value.push({ target_element: 'doc', fields: [] })
+
+  await doc.onEditorClear(true)
+
+  expect(setValue).not.toHaveBeenCalled()
+  expect(doc.documentRevision.value).toBe(revision)
+  expect(doc.draft.value).toMatchObject({
+    xmlText: text, xmlDirty: dirty, source: 'personal', documentName: record.name, personalRecord: record,
+    rootElement: '', mode: 'minimal', repeatCount: 1, sqlMappings: [], preserveFilled: true,
+  })
 })
 
 it('keeps build settings and mappings separate for two identically named documents', async () => {

@@ -54,12 +54,15 @@
     </section>
     <section v-else-if="form">
       <h2 id="dialog-title">{{ form.action }}?</h2>
-      <p v-if="form.dirty">В редакторе есть несохранённые изменения. Сохранить их перед продолжением?</p>
-      <p v-if="form.reset">XML, настройки сборки и заполнения будут сброшены. История, документы, DTD и пресеты сохранятся.</p>
+      <p v-if="form.reset">Настройки сборки и заполнения этой вкладки вернутся к начальным значениям. XML и все правки останутся в редакторе.</p>
+      <p v-else>В редакторе есть несохранённые изменения. Сохранить их перед продолжением?</p>
       <footer>
         <button class="btn-secondary" autofocus @click="finish(false)">Отмена</button>
-        <button class="btn-secondary" @click="finish('discard')">{{ form.dirty ? 'Продолжить без сохранения' : 'Сбросить' }}</button>
-        <button v-if="form.dirty && form.canSave" class="btn-primary" @click="finish('save')">Сохранить</button>
+        <button v-if="form.reset" class="btn-primary" @click="finish('reset')">Сбросить</button>
+        <template v-else>
+          <button class="btn-secondary" @click="finish('discard')">Продолжить без сохранения</button>
+          <button v-if="form.canSave" class="btn-primary" @click="finish('save')">Сохранить</button>
+        </template>
       </footer>
     </section>
   </dialog>

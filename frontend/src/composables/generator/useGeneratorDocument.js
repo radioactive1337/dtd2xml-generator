@@ -136,8 +136,8 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
 
   async function onEditorClear(reset = false) {
     if (filling.value) return
-    await xml.onEditorClear()
-    if (!reset) return
+    if (!reset) return xml.onEditorClear()
+
     structureKey.value++
     fillStrategy.value = 'ai'
     mapping.llmAlias.value = connections.defaultLlmAlias.value || connections.llmAliases.value[0] || ''
@@ -151,7 +151,6 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
     schema.customPaths.value = []
     mapping.resetMappings()
     mapping.mappingPresetName.value = ''
-    compare.clearCompareReport()
     tabs.focusStructureTab()
   }
 

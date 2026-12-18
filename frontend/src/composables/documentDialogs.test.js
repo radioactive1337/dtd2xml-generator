@@ -28,6 +28,19 @@ it('only proceeds on discard or a successful save of the same version', async ()
   expect(await check()).toBe(false)
 })
 
+it('confirms a settings reset without asking to save or discard XML edits', async () => {
+  const xml = { xmlDirty: ref(true), xmlText: ref('<doc/>'), documentRevision: ref(1) }
+  const open = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce('reset')
+  const save = vi.fn()
+  documentDialogs.value = { open }
+  const reset = () => allowReplacement(xml, save, 'Сбросить генератор', true)
+  expect(await reset()).toBe(false)
+  expect(await reset()).toBe(true)
+  expect(open).toHaveBeenCalledWith({ action: 'Сбросить генератор', reset: true })
+  expect(save).not.toHaveBeenCalled()
+  expect(xml.xmlDirty.value).toBe(true)
+})
+
 it('updates with metadata and separates a refresh failure from a successful save', async () => {
   const record = { name: 'one', folder: 'a', description: 'test', xml_text: 'old' }
   const notify = vi.fn()

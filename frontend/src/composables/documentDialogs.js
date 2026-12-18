@@ -6,10 +6,11 @@ export const logoutGuard = shallowRef(null)
 export const logoutNotice = shallowRef('')
 
 export async function allowReplacement(xml, save, action, reset = false) {
+  if (reset) return await documentDialogs.value.open({ action, reset }) === 'reset'
+  if (!xml.xmlDirty.value) return true
   const revision = xml.documentRevision.value
-  if (!xml.xmlDirty.value && !reset) return true
   const choice = await documentDialogs.value.open({
-    action, dirty: xml.xmlDirty.value, canSave: !!xml.xmlText.value.trim(), reset,
+    action, canSave: !!xml.xmlText.value.trim(),
   })
   if (revision !== xml.documentRevision.value) return false
   if (choice === 'save') return await save() && revision === xml.documentRevision.value
