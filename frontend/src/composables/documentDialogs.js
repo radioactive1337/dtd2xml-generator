@@ -36,7 +36,7 @@ export async function confirmDocumentClose(documents, save, action, valid = () =
     const choice = await documentDialogs.value?.open({
       action,
       documents: needsReview.map(({ doc }) => ({
-        id: doc.id, label: doc.label.value || doc.documentName.value || 'Без имени',
+        id: doc.id, label: doc.displayName.value,
         dirty: doc.xmlDirty.value, canSave: !!doc.getEditorXmlText().trim(), filling: doc.filling.value,
       })),
     })

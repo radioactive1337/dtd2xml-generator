@@ -1,4 +1,5 @@
 import { computed, shallowReactive, ref } from 'vue'
+import { peekXmlRootElement } from '../../utils/xmlPaths'
 import { documentSettingKeys, useGeneratorDocument } from './useGeneratorDocument'
 
 export function useGeneratorWorkspace(context, editorHost) {
@@ -8,6 +9,36 @@ export function useGeneratorWorkspace(context, editorHost) {
   const reserved = new Set()
   let navigation = 0
   let openSequence = 0
+  let lastTabNumber = 0
+
+  function namePriority(doc) {
+    if (doc.label.value) return 0
+    if (doc.personalRecord.value || doc.source.value === 'import') return 1
+    return 2
+  }
+
+  // Resolve collisions across the whole workspace, even when closing only a subset.
+  const displayNames = computed(() => {
+    const ordered = [...documents].sort((a, b) =>
+      namePriority(a) - namePriority(b) || a.tabNumber - b.tabNumber,
+    )
+    const names = new Map()
+    const used = new Set()
+    const bases = new Set(ordered.map(doc => doc.baseName.value))
+    for (const doc of ordered) {
+      const base = doc.baseName.value
+      let name = base
+      if (used.has(name)) {
+        let suffix = 2
+        do {
+          name = `${base} (${suffix++})`
+        } while (used.has(name) || bases.has(name))
+      }
+      used.add(name)
+      names.set(doc.id, name)
+    }
+    return names
+  })
 
   function find(id) {
     return documents.find(doc => doc.id === id)
@@ -21,7 +52,13 @@ export function useGeneratorWorkspace(context, editorHost) {
   }
 
   function create(initial, { activate = true, id } = {}) {
-    const doc = useGeneratorDocument(context, initial, id)
+    const tabNumber = initial?.tabNumber ?? lastTabNumber + 1
+    lastTabNumber = Math.max(lastTabNumber, tabNumber)
+    const doc = useGeneratorDocument(context, { ...initial, tabNumber }, id)
+    doc.tabNumber = tabNumber
+    doc.baseName = computed(() => doc.label.value || doc.personalRecord.value?.name || doc.documentName.value ||
+      peekXmlRootElement(doc.xmlText.value) || `Без имени-${tabNumber}`)
+    doc.displayName = computed(() => displayNames.value.get(doc.id))
     doc.xmlEditorRef.value = {
       pushUndoStop: () => editorHost.value?.pushUndoStop(doc.id),
       getValue: () => editorHost.value?.getValue(doc.id),

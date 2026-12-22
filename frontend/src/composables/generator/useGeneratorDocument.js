@@ -178,7 +178,7 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
     const record = xml.personalRecord.value
     const settings = Object.fromEntries(documentSettingKeys.map(key => [key, document[key].value]))
     const data = JSON.parse(JSON.stringify({
-      ...settings, label: label.value, pinned: pinned.value, viewState: viewState.value,
+      ...settings, tabNumber: initial.tabNumber, label: label.value, pinned: pinned.value, viewState: viewState.value,
       expandedPaths: tree.expandedPaths.value, xmlDirty: xml.xmlDirty.value,
       source: xml.source.value, documentName: xml.documentName.value, wasFilling: filling.value,
       schemaId: schema.schemaId.value, schemaUpdatedAt: schema.dtdMeta.value.updatedAt,

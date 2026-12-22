@@ -26,6 +26,7 @@ export function decodeDocumentDraft(data, schema, aliases) {
     savedXml: typeof data.savedXml === 'string' ? data.savedXml : null,
     source: text(data.source) || 'empty',
     documentName: text(data.documentName),
+    tabNumber: Number.isSafeInteger(data.tabNumber) && data.tabNumber > 0 ? data.tabNumber : undefined,
     label: text(data.label),
     pinned: data.pinned === true,
     viewState: data.viewState?.cursorState && data.viewState?.viewState ? data.viewState : null,

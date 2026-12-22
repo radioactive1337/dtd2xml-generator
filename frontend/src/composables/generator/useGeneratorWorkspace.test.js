@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { useSharedGeneratorMapping } from './useGeneratorMapping'
 import { useSharedGeneratorSchema } from './useGeneratorSchema'
+import { confirmDocumentClose, documentDialogs } from '../documentDialogs'
+import { decodeDocumentDraft } from './workspaceDrafts'
 import { useGeneratorWorkspace } from './useGeneratorWorkspace'
 
 vi.mock('../../api/dtd', () => ({
@@ -59,6 +61,73 @@ it('reuses only a pristine target and preserves independently reserved loading r
     blank.rootElement.value = 'Configured'
     expect(third.finish()).not.toBe(blank)
     expect(blank.rootElement.value).toBe('Configured')
+  } finally {
+    scope.stop()
+  }
+})
+
+function createWorkspace() {
+  const sharedSchema = useSharedGeneratorSchema()
+  return {
+    sharedSchema,
+    workspace: useGeneratorWorkspace({
+      sharedSchema, connections: useSharedGeneratorMapping(),
+      dtdCollapsed: ref(false), treePresets: ref([]), addHistoryEntry: vi.fn(),
+    }, ref(null)),
+  }
+}
+
+it('keeps tab numbers and duplicate suffixes across moves and draft restoration', async () => {
+  const scope = effectScope()
+  try {
+    const { workspace } = scope.run(createWorkspace)
+    const a = workspace.create()
+    const b = workspace.create()
+    const names = ws => ws.documents.map(doc => doc.displayName.value)
+    expect(names(workspace)).toEqual(['Без имени-1', 'Без имени-2'])
+    await a.onDocumentPaste('<Name/>')
+    await b.onDocumentPaste('<?xml version="1.0"?><Header/>')
+    const copy = workspace.duplicate(b.id)
+    expect(names(workspace)).toEqual(['Name', 'Header', 'Header (2)'])
+    workspace.move(copy.id, a.id)
+    workspace.create()
+    expect(names(workspace)).toEqual(['Header (2)', 'Name', 'Header', 'Без имени-4'])
+    const restored = scope.run(createWorkspace)
+    for (const doc of workspace.documents) {
+      restored.workspace.create(decodeDocumentDraft(doc.draft.value, restored.sharedSchema), { id: doc.id })
+    }
+    expect(names(restored.workspace)).toEqual(names(workspace))
+    expect(restored.workspace.create().displayName.value).toBe('Без имени-5')
+    const open = vi.fn().mockResolvedValue(false)
+    documentDialogs.value = { open }
+    expect(await confirmDocumentClose([copy, a], vi.fn(), 'Закрыть')).toBe(false)
+    expect(open.mock.calls[0][0].documents.map(doc => doc.label)).toEqual(['Header (2)', 'Name'])
+  } finally {
+    documentDialogs.value = null
+    scope.stop()
+  }
+})
+
+it('preserves explicit labels, filenames and library bindings when deriving names', async () => {
+  const scope = effectScope()
+  try {
+    const { workspace } = scope.run(createWorkspace)
+    const a = workspace.create({ xmlText: '<Header/>' })
+    const record = { name: 'Header', content_version: '1' }
+    const saved = workspace.create({ documentName: record.name, personalRecord: record })
+    const file = workspace.create()
+    await file.setProgrammaticXml('<Header/>', { origin: 'import', name: 'test.xml' })
+    expect(file.displayName.value).toBe('test.xml')
+    expect(saved.displayName.value).toBe('Header')
+    expect(a.displayName.value).toBe('Header (2)')
+    expect(a.documentName.value).toBe('')
+    saved.label.value = 'Мой документ'
+    saved.onEditorContentChange('<Other/>')
+    expect(saved.displayName.value).toBe('Мой документ')
+    expect(saved.draft.value.label).toBe('Мой документ')
+    expect(saved.documentName.value).toBe('Header')
+    expect(saved.personalRecord.value).toEqual(record)
+    expect(a.displayName.value).toBe('Header')
   } finally {
     scope.stop()
   }

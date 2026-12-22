@@ -70,7 +70,7 @@ it('creates copies only after submission and uses PUT on explicit replacement', 
 
 function openDocument(id, { dirty = true, filling = false } = {}) {
   return {
-    id, label: ref(id), documentName: ref(''), documentRevision: ref(1),
+    id, displayName: ref(id), documentRevision: ref(1),
     xmlDirty: ref(dirty), filling: ref(filling), getEditorXmlText: () => '<xml/>',
   }
 }

@@ -70,7 +70,7 @@ export function useGenerator(isActive) {
   }
   const documentTabs = computed(() => documents.map(doc => ({
     id: doc.id,
-    label: doc.label.value || doc.documentName.value || 'Без имени',
+    label: doc.displayName.value,
     origin: sourceNames[doc.personalRecord.value ? 'personal' : doc.source.value] || '',
     dirty: doc.xmlDirty.value,
     pinned: doc.pinned.value,
