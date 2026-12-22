@@ -23,6 +23,7 @@ export function useGeneratorWorkspace(context, editorHost) {
   function create(initial, { activate = true, id } = {}) {
     const doc = useGeneratorDocument(context, initial, id)
     doc.xmlEditorRef.value = {
+      pushUndoStop: () => editorHost.value?.pushUndoStop(doc.id),
       getValue: () => editorHost.value?.getValue(doc.id),
       setValue: (text) => editorHost.value?.setValue(text, doc.id),
       goToPosition: (line, column) => {

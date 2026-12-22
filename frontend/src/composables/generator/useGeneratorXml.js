@@ -30,7 +30,9 @@ export function useGeneratorXml({
   const source = ref(initial.source ?? 'empty')
   const documentName = ref(initial.documentName ?? '')
   const personalRecord = ref(initial.personalRecord ?? null)
-  const xmlDirty = ref(initial.xmlDirty ?? false)
+  // The text survives Monaco model recreation. Older dirty drafts have no known baseline.
+  const savedXml = ref(initial.xmlDirty ? initial.savedXml ?? null : xmlText.value)
+  const xmlDirty = computed(() => xmlText.value !== savedXml.value)
   const buildInfo = ref(null)
   const validationResult = ref(null)
   const xmlSyncHint = ref('')
@@ -87,26 +89,23 @@ export function useGeneratorXml({
     documentName.value = name
     personalRecord.value = record
     xmlText.value = text || ''
-    xmlDirty.value = dirty
+    if (!dirty) savedXml.value = xmlText.value
     xmlEditorRef.value?.setValue?.(xmlText.value)
     await nextTick()
   }
 
   function markSaved(revision, record) {
     if (revision !== documentRevision.value) return false
-    source.value = 'personal'
-    personalRecord.value = record
-    documentName.value = record.name
-    xmlDirty.value = false
-    return true
+    return applySavedRecord(revision, record, xmlText.value)
   }
 
-  function applySavedRecord(revision, record) {
-    if (markSaved(revision, record)) return true
+  function applySavedRecord(revision, record, snapshot) {
+    // Edits can continue while the library writes the submitted snapshot.
+    savedXml.value = snapshot
     source.value = 'personal'
     personalRecord.value = record
     documentName.value = record.name
-    return false
+    return revision === documentRevision.value
   }
 
   function onEditorContentChange(text) {
@@ -114,7 +113,6 @@ export function useGeneratorXml({
     documentRevision.value++
     if (source.value === 'empty') source.value = 'manual'
     xmlText.value = text || ''
-    xmlDirty.value = true
     scheduleTreeSyncFromEditor()
   }
 
@@ -266,6 +264,7 @@ export function useGeneratorXml({
     applySavedRecord,
     documentRevision,
     xmlDirty,
+    savedXml,
     buildInfo,
     validationResult,
     xmlSyncHint,

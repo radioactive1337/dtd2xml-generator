@@ -756,7 +756,12 @@ function getValue(id = modelId) {
   return models.get(id)?.model.getValue()
 }
 
-defineExpose({ save, goToPosition, getValue, setValue, clearUniqueDecorations })
+// Keep typing after Ctrl+S in a separate undo group, even for background saves.
+function pushUndoStop(id) {
+  models.get(id)?.model.pushStackElement()
+}
+
+defineExpose({ save, goToPosition, getValue, setValue, pushUndoStop, clearUniqueDecorations })
 </script>
 
 <style scoped>

@@ -187,7 +187,10 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
         shared_by_id: record.shared_by_id, shared_by_name: record.shared_by_name, shared_at: record.shared_at,
       },
     }))
-    return { ...data, xmlText: xml.xmlText.value }
+    return {
+      ...data, xmlText: xml.xmlText.value,
+      savedXml: data.xmlDirty ? xml.savedXml.value : undefined,
+    }
   })
   return { ...document, draft }
 }

@@ -1,3 +1,4 @@
+import { decodeDocumentDraft } from './workspaceDrafts'
 import { generateXml } from '../../api/generate'
 import { validateXml } from '../../api/validate'
 import { analyzeStructure, explainStructure } from '../../api/xmlCompare'
@@ -297,4 +298,52 @@ it('rejects late streams after cancellation, restart, schema change and disposal
   streams[2].resolve({ xml_text: '<closed/>' })
   await closed
   expect(doc.xmlText.value).toBe('<doc/>')
+})
+
+it('tracks undo and redo against each saved text without rolling back response guards', () => {
+  const a = tab('')
+  const b = tab('')
+  a.onEditorContentChange('<Header/>')
+  const revision = a.documentRevision.value
+  expect(a.markSaved(revision, { name: 'Header' })).toBe(true)
+  b.onEditorContentChange('<Body/>')
+  a.onEditorContentChange('<Header/> ')
+  expect(a.xmlDirty.value).toBe(true)
+  a.onEditorContentChange('<Header/>')
+  expect(a.xmlDirty.value).toBe(false)
+  expect(b.xmlDirty.value).toBe(true)
+  a.onEditorContentChange('<Header/> ')
+  expect(a.xmlDirty.value).toBe(true)
+  expect(a.documentRevision.value).toBe(revision + 3)
+})
+
+it('uses the submitted text when a save finishes after further edits', () => {
+  const a = tab('')
+  a.onEditorContentChange('<A/>')
+  const revision = a.documentRevision.value
+  a.onEditorContentChange('<B/>')
+  expect(a.applySavedRecord(revision, { name: 'Header' }, '<A/>')).toBe(false)
+  expect(a.xmlDirty.value).toBe(true)
+  expect(a.xmlText.value).toBe('<B/>')
+  a.onEditorContentChange('<A/>')
+  expect(a.xmlDirty.value).toBe(false)
+})
+
+it('restores the saved text independently of model history and protects legacy dirty drafts', async () => {
+  const context = documentContext()
+  const original = useGeneratorDocument(context, { xmlText: '<Header/>' })
+  cleanups.push(original.dispose)
+  await original.setProgrammaticXml('<Header/> ', { dirty: true, origin: 'filled' })
+  const restore = data => {
+    const doc = useGeneratorDocument(context, decodeDocumentDraft(data, context.sharedSchema))
+    cleanups.push(doc.dispose)
+    return doc
+  }
+  const restored = restore(original.draft.value)
+  expect(restored.xmlDirty.value).toBe(true)
+  restored.onEditorContentChange('<Header/>')
+  expect(restored.xmlDirty.value).toBe(false)
+  const legacy = restore({ xmlText: '<Header/> ', xmlDirty: true })
+  legacy.onEditorContentChange('')
+  expect(legacy.xmlDirty.value).toBe(true)
 })

@@ -244,6 +244,7 @@ export function useGenerator(isActive) {
     const revision = doc.documentRevision.value
     const allowed = () => currentUser() && workspace.find(doc.id) === doc
     const record = doc.personalRecord.value
+    doc.xmlEditorRef.value?.pushUndoStop()
     const snapshot = doc.getEditorXmlText()
     saving.value = true
     try {
@@ -266,7 +267,7 @@ export function useGenerator(isActive) {
         documentDialogs.value?.notify('Запись сохранена. Документ уже связан с другой открытой вкладкой.')
         return false
       }
-      return doc.applySavedRecord(revision, saved)
+      return doc.applySavedRecord(revision, saved, snapshot)
     } catch (error) {
       if (allowed()) documentDialogs.value?.notify(error.message)
       return false
