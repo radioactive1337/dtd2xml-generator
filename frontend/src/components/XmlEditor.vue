@@ -778,7 +778,7 @@ defineExpose({ save, goToPosition, getValue, setValue, pushUndoStop, clearUnique
   align-items: center;
 }
 .editor-header {
-  background: var(--surface);
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
   justify-content: space-between;

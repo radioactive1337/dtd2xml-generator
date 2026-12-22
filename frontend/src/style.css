@@ -166,8 +166,8 @@ h2, h3 { font-size: 16px; }
   display: flex;
   flex: none;
   min-width: 0;
-  background: var(--surface2);
-  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--border) 32%, var(--surface));
+  box-shadow: inset 0 -1px var(--border);
   font-size: 13px;
 }
 
@@ -191,7 +191,7 @@ h2, h3 { font-size: 16px; }
 
 .document-tab.active {
   border-top-color: var(--accent);
-  background: var(--surface);
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -217,8 +217,26 @@ h2, h3 { font-size: 16px; }
 .document-tab .tab-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .tab-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tab-icon, .tab-tool { flex: none; line-height: 1; }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .document-tab .tab-icon {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .document-tab:is(:hover, :focus-within) .tab-icon,
+  .document-tab .tab-icon[aria-expanded="true"],
+  .document-tab.active .tab-close {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .tab-tool { min-width: 32px; font-size: 17px; }
-.tab-dirty { color: var(--warning); font-size: 9px; }
+.tab-dirty {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
 .tab-busy { color: var(--accent); display: inline-block; animation: document-tab-spin 1.4s linear infinite; }
 .document-tab form { display: flex; min-width: 0; align-items: center; padding-inline: 5px; }
 .document-tab input { min-width: 0; width: 140px; padding: 2px 3px; }

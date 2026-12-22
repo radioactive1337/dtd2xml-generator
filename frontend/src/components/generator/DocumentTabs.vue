@@ -22,12 +22,13 @@
                 @keydown="onTabKeydown($event, tab.id)">
           <span v-if="tab.pinned" aria-hidden="true">⌖</span>
           <span v-if="tab.busy" class="tab-busy" aria-hidden="true">⟳</span>
-          <span v-if="tab.dirty" class="tab-dirty" aria-hidden="true">●</span>
+          <span v-if="tab.dirty" class="tab-dirty" aria-hidden="true"></span>
           <span class="tab-name">{{ tab.label }}</span>
         </button>
         <button class="tab-icon" type="button" title="Команды вкладки" :aria-label="'Команды вкладки ' + tab.label"
-                aria-haspopup="menu" @click.stop="openMenu(tab.id, $event)">⋯</button>
-        <button class="tab-icon" type="button" title="Закрыть" :aria-label="'Закрыть ' + tab.label"
+                aria-haspopup="menu" :aria-expanded="menu?.kind === 'commands' && menu.id === tab.id"
+                @click.stop="openMenu(tab.id, $event)">⋯</button>
+        <button class="tab-icon tab-close" type="button" title="Закрыть" :aria-label="'Закрыть ' + tab.label"
                 @click.stop="$emit('command', 'close', tab.id)">×</button>
       </div>
     </div>
