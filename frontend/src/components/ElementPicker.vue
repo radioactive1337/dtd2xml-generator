@@ -25,6 +25,7 @@
     <DtdDocBlock
       v-else-if="showSelectedDoc && selectedDoc"
       :text="selectedDoc"
+      :collapse-at="docCollapseAt"
       compact
     />
     <Teleport to="body">
@@ -73,6 +74,7 @@ const props = defineProps({
   elements: { type: Array, default: () => [] },
   elementDocs: { type: Object, default: () => ({}) },
   showSelectedDoc: { type: Boolean, default: true },
+  docCollapseAt: Number,
   placeholder: { type: String, default: '' },
   invalid: { type: Boolean, default: false },
   error: { type: String, default: '' },
@@ -96,7 +98,8 @@ watch(highlightedIndex, () => {
 }, { flush: 'post' })
 
 const selectedDoc = computed(() => {
-  const resolved = resolveElementName(props.modelValue, props.elements)
+  const resolve = props.strict ? exactElement : resolveElementName
+  const resolved = resolve(props.modelValue, props.elements)
   return resolved ? docFor(resolved) : ''
 })
 

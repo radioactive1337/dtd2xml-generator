@@ -4,6 +4,7 @@
       <label>Корневой элемент</label>
       <ElementPicker
         strict
+        :doc-collapse-at="120"
         label="Корневой элемент"
         :key="schemaId"
         :error="rootQuery && !rootElement ? 'Выберите точное имя из DTD или подтвердите вариант клавишей Enter' : ''"
@@ -19,7 +20,7 @@
 
     <div class="field">
       <label>Режим сборки</label>
-      <div class="mode-segment" role="radiogroup" v-tab-keys aria-label="Режим сборки">
+      <div class="mode-segment" role="radiogroup" v-tab-keys aria-label="Режим сборки" :aria-describedby="hintId">
         <button
           v-for="m in modes"
           :key="m.value"
@@ -33,6 +34,7 @@
           {{ m.label }}
         </button>
       </div>
+      <p :id="hintId" class="mode-hint">{{ modeHint }}</p>
     </div>
 
     <RepeatOverridesPanel
@@ -66,7 +68,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import DtdTreeView from '../DtdTreeView.vue'
 import ElementPicker from '../ElementPicker.vue'
 import RepeatOverridesPanel from './RepeatOverridesPanel.vue'
@@ -92,10 +94,12 @@ defineEmits([
 ])
 
 const modes = [
-  { value: 'minimal', label: 'Минимальный' },
-  { value: 'maximal', label: 'Максимальный' },
-  { value: 'custom', label: 'Вручную' },
+  { value: 'minimal', label: 'Минимальный', hint: 'В XML попадут только обязательные элементы.' },
+  { value: 'maximal', label: 'Максимальный', hint: 'К обязательным элементам добавятся необязательные и повторяемые.' },
+  { value: 'custom', label: 'Вручную', hint: 'Выберите в дереве ветки, которые нужно включить в XML.' },
 ]
+const hintId = useId()
+const modeHint = computed(() => modes.find(m => m.value === props.mode)?.hint)
 
 const rootQuery = ref('')
 watch(() => [props.schemaId, props.rootElement], ([, name], [oldSchema]) => {
@@ -143,6 +147,13 @@ async function onTreeSearch(name) {
   flex-direction: column;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.mode-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .mode-segment {
