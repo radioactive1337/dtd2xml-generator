@@ -1,4 +1,7 @@
+export const REFERENCE_LIBRARY_MISSING = 'Эталонная библиотека не настроена. Её подключает администратор'
+
 const API_ERROR_MESSAGES = {
+  'Reference XML library is not configured': REFERENCE_LIBRARY_MISSING,
   'Database alias not found': 'Алиас БД не найден',
   "Database alias '{alias}' not found in connections.json": 'Алиас БД не найден в connections.json',
   'SQL query is required': 'Укажите SQL-запрос',

@@ -71,8 +71,8 @@ export function useGeneratorCompare({ schemaId, schemaRevision = schemaId, docum
       if (request === seq) report.value = result
     } catch (e) {
       if (request !== seq) return
-      compareError.value = translateApiError(e.message || String(e))
-      report.value = null
+      const detail = e.response?.data?.detail
+      compareError.value = translateApiError(typeof detail === 'string' ? detail : e.message || String(e))
     } finally {
       if (compareController === controller) compareController = null
       if (request === seq) comparing.value = false
