@@ -11,7 +11,7 @@
         <li v-for="entry in history" :key="entry.id" class="history-item">
           <div class="history-item-main">
             <span class="history-type" :class="`history-type--${entry.type}`">
-              {{ typeLabel(entry.type) }}
+              {{ typeLabel(entry) }}
             </span>
             <span class="history-meta">
               <span class="history-time">{{ formatTimestamp(entry.timestamp) }}</span>
@@ -44,6 +44,7 @@
   </div>
 </template>
 <script setup>
+import { modes } from '../../utils/generationModes'
 import { formatNodes } from '../../utils/ruPlural'
 defineProps({
   history: { type: Array, required: true },
@@ -56,7 +57,9 @@ const TYPE_LABELS = {
   fill: 'Заполнение',
 }
 
-function typeLabel(type) {
+function typeLabel({ type, mode }) {
+  const label = type === 'generate' && modes.find(item => item.value === mode)?.label
+  if (label) return `Генерация · ${label}`
   return TYPE_LABELS[type] || type
 }
 
@@ -66,6 +69,7 @@ function formatTimestamp(ts) {
     month: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
   })
 }
 

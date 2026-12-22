@@ -68,6 +68,7 @@
 </template>
 
 <script setup>
+import { modes } from '../../utils/generationModes'
 import { computed, ref, useId, watch } from 'vue'
 import DtdTreeView from '../DtdTreeView.vue'
 import ElementPicker from '../ElementPicker.vue'
@@ -93,11 +94,6 @@ defineEmits([
   'update:repeatOverrides',
 ])
 
-const modes = [
-  { value: 'minimal', label: 'Минимальный', hint: 'В XML попадут только обязательные элементы.' },
-  { value: 'maximal', label: 'Максимальный', hint: 'К обязательным элементам добавятся необязательные и повторяемые.' },
-  { value: 'custom', label: 'Вручную', hint: 'Выберите в дереве ветки, которые нужно включить в XML.' },
-]
 const hintId = useId()
 const modeHint = computed(() => modes.find(m => m.value === props.mode)?.hint)
 
