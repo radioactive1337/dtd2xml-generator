@@ -8,9 +8,18 @@ export const logoutNotice = shallowRef('')
 export async function allowReplacement(xml, save, action, reset = false) {
   if (reset) return await documentDialogs.value.open({ action, reset }) === 'reset'
   if (!xml.xmlDirty.value) return true
+  return confirmReplacement(xml, save, action)
+}
+
+export async function allowGeneration(xml, save) {
+  if (!xml.needsGenerationConfirmation.value) return true
+  return confirmReplacement(xml, save, 'Сгенерировать XML заново')
+}
+
+async function confirmReplacement(xml, save, action) {
   const revision = xml.documentRevision.value
   const choice = await documentDialogs.value.open({
-    action, canSave: !!xml.xmlText.value.trim(),
+    action, canSave: !!xml.xmlText.value.trim(), clean: !xml.xmlDirty.value,
   })
   if (revision !== xml.documentRevision.value) return false
   if (choice === 'save') return await save() && revision === xml.documentRevision.value

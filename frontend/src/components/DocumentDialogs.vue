@@ -55,6 +55,7 @@
     <section v-else-if="form">
       <h2 id="dialog-title">{{ form.action }}?</h2>
       <p v-if="form.reset">Настройки сборки и заполнения этой вкладки вернутся к начальным значениям. XML и все правки останутся в редакторе.</p>
+      <p v-else-if="form.clean">Новая сборка заменит XML в редакторе. Сохранить текущий документ перед заменой?</p>
       <p v-else>В редакторе есть несохранённые изменения. Сохранить их перед продолжением?</p>
       <footer>
         <button class="btn-secondary" autofocus @click="finish(false)">Отмена</button>

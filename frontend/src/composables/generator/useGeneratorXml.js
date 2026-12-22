@@ -33,6 +33,9 @@ export function useGeneratorXml({
   // The text survives Monaco model recreation. Older dirty drafts have no known baseline.
   const savedXml = ref(initial.xmlDirty ? initial.savedXml ?? null : xmlText.value)
   const xmlDirty = computed(() => xmlText.value !== savedXml.value)
+  // Source and buildInfo cannot prove that a restored draft was never edited.
+  const generatedXml = ref(initial.unchangedBuild === true ? xmlText.value : null)
+  const unchangedBuild = computed(() => xmlText.value === generatedXml.value)
   const buildInfo = ref(null)
   const validationResult = ref(null)
   const xmlSyncHint = ref('')
@@ -90,6 +93,9 @@ export function useGeneratorXml({
     personalRecord.value = record
     xmlText.value = text || ''
     if (!dirty) savedXml.value = xmlText.value
+    if (origin === 'generated') generatedXml.value = xmlText.value
+    // Undo of a fill can restore the build. A no-op fill itself still needs protection.
+    else if (origin !== 'filled' || xmlText.value === generatedXml.value) generatedXml.value = null
     xmlEditorRef.value?.setValue?.(xmlText.value)
     await nextTick()
   }
@@ -265,6 +271,7 @@ export function useGeneratorXml({
     documentRevision,
     xmlDirty,
     savedXml,
+    unchangedBuild,
     buildInfo,
     validationResult,
     xmlSyncHint,

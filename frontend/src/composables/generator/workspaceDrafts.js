@@ -22,6 +22,7 @@ export function decodeDocumentDraft(data, schema, aliases) {
   return {
     xmlText: data.xmlText,
     xmlDirty: data.xmlDirty === true,
+    unchangedBuild: data.unchangedBuild === true,
     savedXml: typeof data.savedXml === 'string' ? data.savedXml : null,
     source: text(data.source) || 'empty',
     documentName: text(data.documentName),

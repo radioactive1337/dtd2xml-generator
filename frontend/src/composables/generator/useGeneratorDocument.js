@@ -107,6 +107,7 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
     xmlText: xml.xmlText,
     documentRevision: xml.documentRevision,
     xmlDirty: xml.xmlDirty,
+    unchangedBuild: xml.unchangedBuild,
     personalRecord: xml.personalRecord,
     documentName: xml.documentName,
     buildInfo: xml.buildInfo,
@@ -189,6 +190,7 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
     }))
     return {
       ...data, xmlText: xml.xmlText.value,
+      unchangedBuild: xml.unchangedBuild.value,
       savedXml: data.xmlDirty ? xml.savedXml.value : undefined,
     }
   })

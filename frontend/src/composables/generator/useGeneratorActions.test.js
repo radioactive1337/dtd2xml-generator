@@ -11,7 +11,7 @@ import { useGeneratorXml } from './useGeneratorXml'
 import { useGeneratorDocument } from './useGeneratorDocument'
 import { useSharedGeneratorSchema } from './useGeneratorSchema'
 import { useSharedGeneratorMapping } from './useGeneratorMapping'
-import { allowReplacement, documentDialogs } from '../documentDialogs'
+import { allowGeneration, allowReplacement, documentDialogs } from '../documentDialogs'
 
 vi.mock('../../api/generate', () => ({ generateXml: vi.fn() }))
 vi.mock('../../api/validate', () => ({ validateXml: vi.fn() }))
@@ -26,6 +26,7 @@ vi.mock('../../api/dtd', () => ({
 const cleanups = []
 afterEach(() => {
   for (const dispose of cleanups.splice(0)) dispose()
+  documentDialogs.value = null
   vi.resetAllMocks()
 })
 
@@ -346,4 +347,78 @@ it('restores the saved text independently of model history and protects legacy d
   const legacy = restore({ xmlText: '<Header/> ', xmlDirty: true })
   legacy.onEditorContentChange('')
   expect(legacy.xmlDirty.value).toBe(true)
+})
+
+it('rebuilds unchanged XML on Structure, but still confirms clearing it', async () => {
+  const doc = useGeneratorDocument(documentContext(), { rootElement: 'doc', activeTab: 'structure' })
+  cleanups.push(doc.dispose)
+  const open = vi.fn().mockResolvedValue(false)
+  documentDialogs.value = { open }
+  for (const count of [1, 2, 3]) {
+    doc.mode.value = count === 1 ? 'minimal' : 'maximal'
+    doc.repeatCount.value = count
+    generateXml.mockResolvedValueOnce({ xml_text: '<doc>' + '<item/>'.repeat(count) + '</doc>' })
+    expect(await allowGeneration(doc, vi.fn())).toBe(true)
+    await doc.generate()
+    expect(doc.activeTab.value).toBe('structure')
+    expect(doc.xmlDirty.value).toBe(true)
+  }
+  expect(open).not.toHaveBeenCalled()
+  expect(await allowReplacement(doc, vi.fn(), 'Очистить документ')).toBe(false)
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('preserves edits on cancel or failed save and recognizes Undo to the latest build', async () => {
+  const doc = tab('')
+  generateXml.mockResolvedValue({ xml_text: '<doc/>' })
+  await doc.generate()
+  doc.onEditorContentChange('<doc/> ')
+  const open = vi.fn().mockResolvedValueOnce(false).mockResolvedValue('save')
+  const save = vi.fn().mockResolvedValue(false)
+  documentDialogs.value = { open }
+  expect(await allowGeneration(doc, save)).toBe(false)
+  expect(await allowGeneration(doc, save)).toBe(false)
+  expect(save).toHaveBeenCalledOnce()
+  expect(doc.xmlText.value).toBe('<doc/> ')
+  doc.onEditorContentChange('<doc/>')
+  expect(await allowGeneration(doc, save)).toBe(true)
+  expect(doc.xmlDirty.value).toBe(true)
+  doc.onEditorContentChange('<doc/> ')
+  expect(doc.needsGenerationConfirmation.value).toBe(true)
+})
+
+it('protects pasted, filled and imported XML independently of library dirty state', async () => {
+  const doc = tab('')
+  generateXml.mockResolvedValue({ xml_text: '<doc/>' })
+  await doc.generate()
+  doc.schemaId.value = ''
+  await doc.onDocumentPaste('<pasted/>')
+  expect(doc.needsGenerationConfirmation.value).toBe(true)
+  doc.onEditorContentChange('<doc/>')
+  await doc.setProgrammaticXml('<filled/>', { origin: 'filled', dirty: true })
+  expect(doc.needsGenerationConfirmation.value).toBe(true)
+  doc.onEditorContentChange('<doc/>')
+  expect(doc.needsGenerationConfirmation.value).toBe(false)
+  await doc.setProgrammaticXml('<doc/>', { origin: 'import' })
+  expect(doc.xmlDirty.value).toBe(false)
+  expect(doc.needsGenerationConfirmation.value).toBe(true)
+  await doc.onEditorClear()
+  expect(doc.needsGenerationConfirmation.value).toBe(false)
+})
+
+it('restores only explicitly unchanged builds and protects edited or legacy drafts', async () => {
+  const context = documentContext()
+  const doc = useGeneratorDocument(context, { rootElement: 'doc' })
+  cleanups.push(doc.dispose)
+  function needsConfirmation(data) {
+    const restored = useGeneratorDocument(context, decodeDocumentDraft(data, context.sharedSchema))
+    cleanups.push(restored.dispose)
+    return restored.needsGenerationConfirmation.value
+  }
+  generateXml.mockResolvedValue({ xml_text: '<doc/>' })
+  await doc.generate()
+  expect(needsConfirmation(doc.draft.value)).toBe(false)
+  doc.onEditorContentChange('<doc id="manual"/>')
+  expect(needsConfirmation(doc.draft.value)).toBe(true)
+  expect(needsConfirmation({ xmlText: '<doc/>', source: 'generated', xmlDirty: true })).toBe(true)
 })

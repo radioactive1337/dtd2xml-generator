@@ -12,7 +12,7 @@ import { useGenerationHistory } from '../useGenerationHistory'
 import { useXmlLibrary } from '../useXmlLibrary'
 import { useAnonymizeHandoff } from '../useAnonymizeHandoff'
 import { useAuth } from '../useAuth'
-import { allowReplacement, confirmDocumentClose, documentDialogs, logoutGuard, logoutNotice } from '../documentDialogs'
+import { allowGeneration, allowReplacement, confirmDocumentClose, documentDialogs, logoutGuard, logoutNotice } from '../documentDialogs'
 import { useGeneratorLayout } from './useGeneratorLayout'
 import { leftTabs } from './useGeneratorTabs'
 import { useSharedGeneratorMapping } from './useGeneratorMapping'
@@ -321,9 +321,9 @@ export function useGenerator(isActive) {
     }
   }
 
-  async function canReplace(doc, action, reset = false) {
+  async function canReplace(doc, confirm, ...args) {
     if (saving.value || closing || savingAll || !doc || doc.filling.value) return false
-    return await allowReplacement(doc, () => handleLibrarySave(false, doc), action, reset) &&
+    return await confirm(doc, () => handleLibrarySave(false, doc), ...args) &&
       currentUser() && workspace.find(doc.id) === doc && !doc.filling.value
   }
 
@@ -469,7 +469,7 @@ export function useGenerator(isActive) {
   async function onEditorClear(reset = false) {
     const doc = activeDocument.value
     if (!doc || doc.filling.value) return
-    if (await canReplace(doc, reset ? 'Сбросить генератор' : 'Очистить документ', reset)) {
+    if (await canReplace(doc, allowReplacement, reset ? 'Сбросить генератор' : 'Очистить документ', reset)) {
       if (reset) clearAllDatalistState()
       await doc.onEditorClear(reset)
     }
@@ -646,7 +646,7 @@ export function useGenerator(isActive) {
     saving,
     async generate() {
       const doc = activeDocument.value
-      if (doc?.canGenerate.value && await canReplace(doc, 'Сгенерировать XML заново')) await doc.generate()
+      if (doc?.canGenerate.value && await canReplace(doc, allowGeneration)) await doc.generate()
     },
     restoreFromHistory: entry => entry?.xml_text && openSource(entry.xml_text, 'history', { name: entry.root_element }),
     beginImport: workspace.beginOpen,
