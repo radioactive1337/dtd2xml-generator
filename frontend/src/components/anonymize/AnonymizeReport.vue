@@ -14,14 +14,19 @@
       </div>
 
       <section class="block">
-        <h4>Заменено: {{ report.replaced }} знач.</h4>
-        <ul class="plain">
+        <h4>Замены</h4>
+        <dl class="counts">
+          <dt>Значений заменено по категориям</dt>
+          <dd>{{ report.replaced }}</dd>
+          <dt>Замен в тексте</dt>
+          <dd>{{ report.sweep?.replacements ?? 'Нет данных' }}</dd>
+          <dt>Значений с заменами в тексте</dt>
+          <dd>{{ report.sweep?.values_changed ?? 'Нет данных' }}</dd>
+        </dl>
+        <p class="hint">В одном значении может быть несколько текстовых замен.</p>
+        <ul v-if="report.by_category?.length || report.comments_removed" class="plain">
           <li v-for="row in report.by_category" :key="row.category">
             {{ row.label }} — {{ row.count }}
-          </li>
-          <li v-if="report.sweep.replacements">
-            Найдено «по тексту» (имена, e-mail, телефоны, номера в свободных полях): {{ report.sweep.replacements }}
-            в {{ report.sweep.values_changed }} знач.
           </li>
           <li v-if="report.comments_removed">Удалено комментариев/инструкций: {{ report.comments_removed }}</li>
         </ul>
@@ -34,16 +39,17 @@
         </p>
       </section>
 
-      <section v-if="report.unresolved_suspicious || report.unclassified.length" class="block">
-        <h4>Не классифицировано: {{ report.unclassified.length }}
-          <span v-if="report.unresolved_suspicious" class="warn-text">
-            (подозрительных: {{ report.unresolved_suspicious }})
-          </span>
-        </h4>
-        <p class="hint">
-          Эти поля остались как есть. Разберите их на вкладке «Проверка» и повторите анонимизацию.
-        </p>
-        <button type="button" class="btn-secondary btn-sm" @click="$emit('open-queue')">Перейти к проверке</button>
+      <section class="block">
+        <dl class="counts">
+          <dt>Полей без категории</dt>
+          <dd>{{ report.unclassified.length }}</dd>
+          <dt>Из них подозрительных</dt>
+          <dd :class="{ 'warn-text': report.unresolved_suspicious }">{{ report.unresolved_suspicious }}</dd>
+        </dl>
+        <template v-if="report.unresolved_suspicious || report.unclassified.length">
+          <p class="hint">Даже без категории в поле могли измениться отдельные фрагменты текста. Проверьте результат.</p>
+          <button type="button" class="btn-secondary btn-sm" @click="$emit('open-queue')">Перейти к проверке</button>
+        </template>
       </section>
 
       <section class="block" :class="{ bad: !report.leak_check.ok }">
@@ -207,6 +213,21 @@ function openSave() {
   padding: 8px 10px;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.counts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 h4 {
