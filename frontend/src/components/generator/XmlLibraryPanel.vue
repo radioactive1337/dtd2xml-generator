@@ -57,8 +57,8 @@
     <p v-if="openingDocuments" role="status">Открываем XML…</p>
 
     <div v-if="activeScope === 'shared'" class="library-pane">
-      <p v-if="!loading && !libraryError && referencesMissing(syncStatus)" class="library-hint">
-        {{ REFERENCE_LIBRARY_MISSING }}. Личные XML доступны в разделе «Мои документы».
+      <p v-if="!loading && !libraryError && syncStatus?.enabled === false" class="library-hint">
+        Подключите Git в <router-link to="/settings">настройках</router-link>, чтобы загрузить эталоны.
       </p>
       <div v-if="!loading && syncStatus?.enabled" class="shared-toolbar">
         <button
@@ -75,8 +75,8 @@
           <span v-if="syncStatus.commit_sha" class="sync-sha">{{ syncStatus.commit_sha }}</span>
         </span>
       </div>
-      <p v-if="!loading && !libraryError && syncStatus?.enabled && syncStatus.configured && !sharedCategories.length" class="library-hint">
-        Каталог эталонов пуст.<template v-if="canSyncFromGit"> Нажмите «Обновить из Git» для загрузки.</template>
+      <p v-if="!loading && !libraryError && syncStatus?.enabled && !sharedCategories.length && (syncStatus.configured || canSyncFromGit)" class="library-hint">
+        {{ syncStatus.configured ? 'Каталог эталонов пуст.' : 'Эталоны ещё не загружены.' }}<template v-if="canSyncFromGit"> Нажмите «Обновить из Git» для загрузки.</template>
       </p>
 
       <div
@@ -292,8 +292,6 @@
 </template>
 
 <script setup>
-import { referencesMissing } from '../../utils/referenceLibrary'
-import { REFERENCE_LIBRARY_MISSING } from '../../utils/apiErrors'
 import { ref, computed, watch } from 'vue'
 
 const props = defineProps({

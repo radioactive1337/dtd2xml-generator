@@ -160,8 +160,11 @@
             Token{{ gitSettings.configured ? ' (оставьте пустым, чтобы не менять)' : '' }}
           </label>
           <p class="hint inner-hint">
-            <a :href="GITLAB_PAT_URL" target="_blank" rel="noopener noreferrer">Создать токен</a>
-            — нажмите Create token, вставьте сюда.
+            <a v-if="tokenLink.href" :href="tokenLink.href" target="_blank" rel="noopener noreferrer">Создать токен в GitLab</a>
+            <template v-else>В GitLab откройте Personal access tokens и выберите права api.</template>
+            <br>
+            Проверьте дату окончания действия. Стандартный максимум — {{ tokenLink.date }} (365 дней).
+            Если GitLab показывает другую дату, выберите максимально доступную.
           </p>
           <input v-model="gitForm.token" type="password" autocomplete="off" />
           <label>Имя в коммитах</label>
@@ -199,12 +202,12 @@ import {
   deleteGitSettings,
   testGitConnection,
 } from '../api/config'
+import { gitlabTokenLink } from '../utils/gitlabToken'
 import { useAuth } from '../composables/useAuth'
 
 const { isAdmin } = useAuth()
 
-const GITLAB_PAT_URL =
-  'https://<ВАШ_GITLAB_ХОСТ>/-/user_settings/personal_access_tokens?name=xml-generator&scopes=api&description=Token+for+XML+generator'
+const tokenLink = ref(null)
 
 const connections = ref({ databases: [], llm: [], default_llm: null })
 const defaultLlmAlias = ref('')
@@ -245,6 +248,7 @@ async function loadConnections() {
 }
 
 function openGitForm() {
+  tokenLink.value = gitlabTokenLink(gitSettings.value.gitlab_origin)
   gitFormError.value = ''
   gitForm.value = {
     token: '',
@@ -297,7 +301,7 @@ async function removeGitSettings() {
   error.value = ''
   try {
     await deleteGitSettings()
-    gitSettings.value = { configured: false, user: 'oauth2' }
+    gitSettings.value = { configured: false, user: 'oauth2', gitlab_origin: gitSettings.value.gitlab_origin }
     gitTestStatus.value = null
   } catch (e) {
     error.value = e.message

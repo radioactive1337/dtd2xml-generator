@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -119,6 +120,7 @@ class ConnectionsResponse(BaseModel):
 
 
 class GitSettingsResponse(BaseModel):
+    gitlab_origin: str = ""
     configured: bool
     user: str = "oauth2"
     author_name: str = ""
@@ -296,11 +298,33 @@ async def set_default_llm(
     return DefaultLlmResponse(default_llm=default_llm)
 
 
+def _gitlab_origin() -> str:
+    """Expose only the web origin, never repository credentials or paths."""
+    settings = get_reference_xml_settings()
+    if not settings:
+        return ""
+    url = settings.repo_url.strip()
+    if url.startswith("git@"):
+        url = "ssh://" + url.split(":", 1)[0]
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        port = parts.port if parts.scheme == "https" else None
+    except ValueError:
+        return ""
+    if parts.scheme not in {"https", "ssh"} or not re.fullmatch(r"[a-z0-9.-]+", host):
+        return ""
+    if host in {"github.com", "www.github.com", "bitbucket.org"}:
+        return ""
+    return f"https://{host}" + (f":{port}" if port else "")
+
+
 @router.get("/git", response_model=GitSettingsResponse)
 async def get_git_settings(
     user: UserContext = Depends(get_current_user),
 ) -> GitSettingsResponse:
     return GitSettingsResponse(
+        gitlab_origin=_gitlab_origin(),
         configured=user_git_configured(user),
         user=get_user_git_user(user),
         author_name=get_user_git_author_name(user),
@@ -355,13 +379,7 @@ async def update_git_settings(
     if body.token and body.token.strip():
         await _maybe_autofill_git_author(user, body.token.strip())
 
-    return GitSettingsResponse(
-        configured=user_git_configured(user),
-        user=get_user_git_user(user),
-        author_name=get_user_git_author_name(user),
-        author_email=get_user_git_author_email(user),
-        author_configured=user_git_author_configured(user),
-    )
+    return await get_git_settings(user)
 
 
 @router.delete("/git")

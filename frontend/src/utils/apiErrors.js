@@ -1,4 +1,4 @@
-export const REFERENCE_LIBRARY_MISSING = 'Эталонная библиотека не настроена. Её подключает администратор'
+export const REFERENCE_LIBRARY_MISSING = 'Эталоны недоступны. Подключите Git в «Настройках», затем откройте «Библиотека» → «Эталоны» и нажмите «Обновить из Git».'
 
 const API_ERROR_MESSAGES = {
   'Reference XML library is not configured': REFERENCE_LIBRARY_MISSING,

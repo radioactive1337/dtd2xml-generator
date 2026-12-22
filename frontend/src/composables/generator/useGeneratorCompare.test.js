@@ -18,7 +18,7 @@ it('clears only the comparison on failure and allows a retry', async () => {
     analyzeStructure.mockRejectedValueOnce(new Error(message))
     await a.runCompare()
     expect(a.compareError.value).toBe(message.startsWith('Reference')
-      ? 'Эталонная библиотека не настроена. Её подключает администратор' : message)
+      ? 'Эталоны недоступны. Подключите Git в «Настройках», затем откройте «Библиотека» → «Эталоны» и нажмите «Обновить из Git».' : message)
     expect(a.compareReport.value).toBeNull()
     expect(xml.value).toBe('<PayDoc/>')
     await a.runCompare()

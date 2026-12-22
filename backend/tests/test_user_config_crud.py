@@ -53,6 +53,24 @@ def test_user_cannot_delete_database_alias(auth_client: TestClient):
     assert delete.json()["detail"] == USER_ALIAS_FORBIDDEN_DETAIL
 
 
+def test_gitlab_origin_excludes_secrets_and_repository_path(auth_client, monkeypatch):
+    from app.config import ReferenceXmlSettings
+
+    login_as(auth_client, "git_link", create=True)
+    settings = ReferenceXmlSettings(enabled=True)
+    monkeypatch.setattr("app.api.routes.config.get_reference_xml_settings", lambda: settings)
+    for repo, origin in [
+        ("https://user:secret@git.example.org:8443/group/xml.git?token=hidden", "https://git.example.org:8443"),
+        ("git@gitlab.example.org:team/xml.git", "https://gitlab.example.org"),
+        ("ssh://git@gitlab.example.org:2222/team/xml.git", "https://gitlab.example.org"),
+        ("https://github.com/team/xml.git", ""),
+        ("https://example.org:bad/path", ""),
+        ("", ""),
+    ]:
+        settings.repo_url = repo
+        assert auth_client.get("/api/config/git").json()["gitlab_origin"] == origin
+
+
 def test_git_settings_crud(auth_client: TestClient):
     login_as(auth_client, "git_user", create=True)
 

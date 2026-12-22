@@ -34,8 +34,12 @@ it('blocks comparison only while checking or when references are confirmed missi
   for (const status of [{ enabled: false }, { enabled: true, configured: false }]) {
     api.getSharedStatus.mockResolvedValue(status)
     await library.refreshSharedCategories()
-    expect(library.compareBlock.value).toContain('не настроена')
+    expect(library.compareBlock.value).toContain('Подключите Git')
   }
+  api.getSharedStatus.mockResolvedValue({ enabled: true, configured: false, git_configured: true })
+  await library.refreshSharedCategories()
+  expect(library.compareBlock.value).toContain('Обновить из Git')
+  expect(library.compareBlock.value).not.toContain('Подключите Git')
   api.getSharedStatus.mockRejectedValue(new Error('offline'))
   await library.refreshSharedCategories()
   expect(library.compareBlock.value).toBe('')

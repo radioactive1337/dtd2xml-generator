@@ -18,9 +18,9 @@ import {
   shareDocument,
   syncSharedLibrary,
 } from '../api/xmlLibrary'
-import { referencesMissing } from '../utils/referenceLibrary'
+import { missingReferenceHint, referencesMissing } from '../utils/referenceLibrary'
 import { documentDialogs } from './documentDialogs'
-import { REFERENCE_LIBRARY_MISSING, translateApiError } from '../utils/apiErrors'
+import { translateApiError } from '../utils/apiErrors'
 
 export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, current = () => true } = {}) {
   const selectedScope = ref(null)
@@ -42,7 +42,7 @@ export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, curre
   })
   const compareBlock = computed(() => {
     if (sharedLoading.value && !syncStatus.value) return 'Проверяем доступность эталонов…'
-    return referencesMissing(syncStatus.value) ? REFERENCE_LIBRARY_MISSING : ''
+    return missingReferenceHint(syncStatus.value)
   })
   const personalLoading = ref(false)
   const loading = computed(() => activeScope.value === 'shared' ? sharedLoading.value : personalLoading.value)
