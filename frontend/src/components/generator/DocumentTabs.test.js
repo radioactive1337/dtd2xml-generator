@@ -9,6 +9,17 @@ const tabs = [
   { id: 'c', label: 'Body', dirty: true },
 ]
 
+it.each([[true, 'Скрыть'], [false, 'Показать']])('keeps the sidebar toggle outside the tab list when visible=%s', async (panelVisible, action) => {
+  const html = await renderToString(h(DocumentTabs, {
+    tabs, activeId: 'b', showPanelToggle: true, panelVisible,
+  }))
+  const beforeTabs = html.split('role="tablist"')[0]
+  expect(beforeTabs).toContain('aria-label="Боковая панель"')
+  expect(beforeTabs).toContain('aria-controls="generator-sidebar"')
+  expect(beforeTabs).toContain(`aria-expanded="${panelVisible}"`)
+  expect(beforeTabs).toContain(`title="${action} боковую панель (Ctrl+B)"`)
+})
+
 it('keeps unsaved changes distinct from the active document', async () => {
   const html = await renderToString(h(DocumentTabs, { tabs, activeId: 'b' }))
   expect(html.match(/class="tab-dirty"/g)).toHaveLength(1)

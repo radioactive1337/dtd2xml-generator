@@ -1,7 +1,9 @@
 <template>
   <div class="document-tabs" @keydown.esc.stop="closeMenu(true)" @dblclick.self="$emit('command', 'new')">
-    <button v-if="showPanelToggle" class="tab-tool" type="button" aria-label="Боковая панель"
-            title="Переключить боковую панель (Ctrl+B)" @click="$emit('toggle-panel')">
+    <button v-if="showPanelToggle" class="tab-tool sidebar-toggle" type="button" aria-label="Боковая панель"
+            aria-controls="generator-sidebar" :aria-expanded="panelVisible" aria-keyshortcuts="Control+b"
+            :title="panelVisible ? 'Скрыть боковую панель (Ctrl+B)' : 'Показать боковую панель (Ctrl+B)'"
+            @click="$emit('toggle-panel')">
       <UiIcon name="panel" />
     </button>
     <div ref="strip" class="document-tab-strip" role="tablist" aria-label="Документы XML"
@@ -69,6 +71,7 @@ const props = defineProps({
   tabs: { type: Array, required: true },
   activeId: { type: String, required: true },
   showPanelToggle: Boolean,
+  panelVisible: Boolean,
 })
 const emit = defineEmits(['select', 'command', 'move', 'rename', 'toggle-panel'])
 const strip = ref(null)
@@ -231,3 +234,22 @@ function dropTab(event, id) {
 onClickOutside(menuElement, () => closeMenu())
 onDeactivated(() => closeMenu())
 </script>
+
+<style scoped>
+.sidebar-toggle {
+  display: grid;
+  place-items: center;
+  position: relative;
+  margin-inline: 4px 13px;
+}
+
+.sidebar-toggle::after {
+  content: '';
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-end: -7px;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-muted) 55%, var(--border));
+  pointer-events: none;
+}
+</style>

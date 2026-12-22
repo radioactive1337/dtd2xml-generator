@@ -3,7 +3,7 @@
     <p v-if="draftWarning" class="workspace-warning" role="alert">{{ draftWarning }}</p>
     <PaneSwitch v-if="narrow" v-model="showXml" />
     <div class="generator" ref="generatorRef">
-      <div v-show="leftVisible" class="generator-left" :style="{ width: leftWidth + 'px' }">
+      <div v-show="leftVisible" id="generator-sidebar" class="generator-left" :style="{ width: leftWidth + 'px' }">
         <GeneratorDtdSection
           :can-update-dtd="isAdmin"
           :schema-id="schemaId"
@@ -201,6 +201,7 @@
           :tabs="documentTabs"
           :active-id="activeId"
           :show-panel-toggle="!narrow"
+          :panel-visible="leftVisible"
           @select="select"
           @command="documentCommand"
           @move="move"
