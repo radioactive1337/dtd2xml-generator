@@ -36,7 +36,7 @@
     </section>
 
     <section class="block">
-      <h3 class="block-title">Согласованность замен</h3>
+      <h3 class="block-title">Режим замены</h3>
       <label v-for="mode in CONSISTENCY_MODES" :key="mode.id" class="radio">
         <input v-model="ctx.consistency" type="radio" name="anon-consistency" :value="mode.id" />
         <span>
@@ -45,17 +45,16 @@
         </span>
       </label>
       <template v-if="ctx.consistency === 'project'">
-        <label class="field-label" for="anon-seed">Seed проекта</label>
+        <label class="field-label" for="anon-seed">Общий seed команды</label>
         <input
           id="anon-seed"
           v-model="ctx.seed"
           type="text"
           autocomplete="off"
-          placeholder="Например: sprint-42"
+          placeholder="Введите общий seed"
         />
         <p class="hint">
-          Seed — общий секрет команды: зная его, можно воспроизвести замены. Не используйте реальные
-          данные в качестве seed.
+          Зная seed, можно повторить замены. Храните его в секрете и не используйте персональные данные.
         </p>
       </template>
     </section>

@@ -43,7 +43,7 @@
                   :class="{ active: checkTab === 'queue' }"
                   @click="checkTab = 'queue'"
                 >
-                  Не классифицировано
+                  Без категории
                   <span
                     v-if="ctx.analysis"
                     class="step-badge"
@@ -72,7 +72,7 @@
           <div class="footer">
             <p v-if="ctx.analyzing" class="footer-hint">Анализ…</p>
             <p v-else-if="!showingReport && ctx.analysis?.stats.unclassified_suspicious" class="footer-hint warn">
-              Подозрительных неклассифицированных полей: {{ ctx.analysis.stats.unclassified_suspicious }}
+              Подозрительных полей без категории: {{ ctx.analysis.stats.unclassified_suspicious }}
             </p>
             <button
               type="button"

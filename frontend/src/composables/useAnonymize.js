@@ -333,7 +333,7 @@ export function useAnonymize() {
     actionMessage.value = ''
     if (!hasSource.value) return
     if (consistency.value === 'project' && !seed.value.trim()) {
-      applyError.value = 'Укажите seed проекта или выберите другой режим согласованности'
+      applyError.value = 'Введите общий seed команды или выберите другой режим замены'
       return
     }
     const job = begin('apply')

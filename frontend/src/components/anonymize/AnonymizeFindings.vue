@@ -10,7 +10,7 @@
           · категория отключена: {{ ctx.analysis.stats.disabled }}
         </span>
         · оставлено: {{ ctx.analysis.stats.keep + ctx.analysis.stats.skip }}
-        · не классифицировано: {{ ctx.analysis.stats.unclassified }}
+        · без категории: {{ ctx.analysis.stats.unclassified }}
       </p>
       <p v-if="ctx.analysis.findings_truncated" class="hint">
         Показана только часть находок; замена будет применена ко всем.

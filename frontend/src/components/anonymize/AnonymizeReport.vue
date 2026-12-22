@@ -12,7 +12,7 @@
           <span>Выдача недоступна до завершения повторной обработки.</span>
         </template>
         <template v-else-if="ctx.status.id === 'needs_review'">
-          <strong>{{ ctx.forceHandoff ? 'Выдача подтверждена с риском' : 'Выдача заблокирована' }}</strong>
+          <strong>{{ ctx.forceHandoff ? 'Выдача разрешена с предупреждениями' : 'Выдача заблокирована' }}</strong>
           <ul class="plain">
             <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
           </ul>
@@ -34,9 +34,9 @@
         <dl class="counts">
           <dt>Значений заменено по категориям</dt>
           <dd>{{ report.replaced }}</dd>
-          <dt>Замен в тексте</dt>
+          <dt>Замены в свободном тексте</dt>
           <dd>{{ report.sweep?.replacements ?? 'Нет данных' }}</dd>
-          <dt>Значений с заменами в тексте</dt>
+          <dt>Значений с заменами в свободном тексте</dt>
           <dd>{{ report.sweep?.values_changed ?? 'Нет данных' }}</dd>
 
           <dt>Полей без категории</dt>
@@ -44,7 +44,7 @@
           <dt>Из них подозрительных</dt>
           <dd :class="{ 'warn-text': report.unresolved_suspicious }">{{ report.unresolved_suspicious }}</dd>
         </dl>
-        <p v-if="report.unclassified.length" class="hint">Даже без категории в поле могли измениться отдельные фрагменты текста. Проверьте результат.</p>
+        <p v-if="report.unclassified.length" class="hint">В полях без категории тоже возможны замены в тексте.</p>
       </section>
 
       <section class="block" :class="{ bad: hasLeaks }">
@@ -103,7 +103,7 @@
           <li v-if="report.comments_removed">Удалено комментариев/инструкций: {{ report.comments_removed }}</li>
         </ul>
         <p class="hint">
-          Режим согласованности:
+          Режим замены:
           {{ consistencyLabel }}.
           <template v-if="report.llm?.used">
             ИИ ({{ report.llm.alias }}) нашёл фрагментов: {{ report.llm.entities_found }}.
@@ -116,9 +116,10 @@
       </ul>
 
       <div v-if="ctx.status.id === 'needs_review' && !ctx.resultStale" class="strict">
+        <p id="handoff-risk">В XML могут остаться персональные данные. Перед выдачей проверьте результат вручную.</p>
         <label class="check">
-          <input v-model="ctx.forceHandoff" type="checkbox" />
-          <span>Всё равно выдать результат (я понимаю риск)</span>
+          <input v-model="ctx.forceHandoff" type="checkbox" aria-describedby="handoff-risk" />
+          <span>Разрешить выдачу с предупреждениями</span>
         </label>
       </div>
 
@@ -302,6 +303,10 @@ h4 {
   line-height: 1.45;
 }
 
+
+.strict p {
+  margin: 0 0 6px;
+}
 
 .check {
   display: flex;

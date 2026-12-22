@@ -5,7 +5,7 @@
         type="button"
         class="btn-secondary btn-sm"
         :disabled="!items.length || ctx.suggesting"
-        title="ИИ предложит категорию для неклассифицированных полей (по названию поля и маске значения)"
+        title="ИИ подскажет категорию по названию поля и маске значения"
         @click="ctx.suggestForQueue()"
       >
         Предложить категории (ИИ)
@@ -26,14 +26,14 @@
     <p v-if="ctx.suggestError" class="error-msg">{{ ctx.suggestError }}</p>
 
     <p v-if="!ctx.analysis" class="empty">
-      {{ ctx.analyzing ? 'Анализ документа…' : 'Загрузите XML, чтобы увидеть неклассифицированные поля.' }}
+      {{ ctx.analyzing ? 'Анализ документа…' : 'Загрузите XML, чтобы увидеть поля без категории.' }}
     </p>
-    <p v-else-if="!items.length" class="empty ok">Неклассифицированных полей нет.</p>
+    <p v-else-if="!items.length" class="empty ok">Полей без категории нет.</p>
 
     <template v-if="items.length">
       <p class="hint">
-        Подозрительные поля блокируют выдачу, пока по ним нет решения. Подсказка уже стоит в списке
-        категории — отдельная кнопка для неё не нужна.
+        Чтобы разрешить выдачу, примите решение по каждому подозрительному полю. Если есть подсказка,
+        категория уже выбрана в списке.
       </p>
 
       <div class="bulk">

@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { expect, it } from 'vitest'
 import { isHandoffBlocked, primaryReportAction, reportStatus } from '../../utils/anonymize'
 import AnonymizeReport from './AnonymizeReport.vue'
+import AnonymizeSettings from './AnonymizeSettings.vue'
 
 async function renderReport(fields, { resultStale = false, forceHandoff = false } = {}) {
   const report = {
@@ -21,6 +22,20 @@ async function renderReport(fields, { resultStale = false, forceHandoff = false 
 }
 
 it.each([
+  ['document', 'Только в этом документе'],
+  ['user', 'Одинаковые замены для меня'],
+  ['project', 'Единые замены для команды'],
+])('uses the same label in settings and the report for API mode %s', async (consistency, label) => {
+  const ctx = { consistency, categories: [], enabledCategories: [], schemas: [] }
+  const settings = await renderToString(h(AnonymizeSettings, { ctx }))
+  expect(settings).toContain(label)
+  expect(settings).toContain('должны ввести одинаковый seed')
+  expect(settings.includes('id="anon-seed"')).toBe(consistency === 'project')
+  const { html } = await renderReport({ consistency })
+  expect(html).toContain(label)
+})
+
+it.each([
   [0, 1, 1],
   [0, 2, 1],
   [1, 2, 1],
@@ -28,16 +43,16 @@ it.each([
 ])('separates category values (%i), text matches (%i) and affected values (%i)', async (replaced, replacements, changed) => {
   const { counts } = await renderReport({ replaced, sweep: { replacements, values_changed: changed } })
   expect(counts['Значений заменено по категориям']).toBe(String(replaced))
-  expect(counts['Замен в тексте']).toBe(String(replacements))
-  expect(counts['Значений с заменами в тексте']).toBe(String(changed))
+  expect(counts['Замены в свободном тексте']).toBe(String(replacements))
+  expect(counts['Значений с заменами в свободном тексте']).toBe(String(changed))
   expect(counts['Из них подозрительных']).toBe('0')
 })
 
 it('distinguishes missing sweep statistics from zero replacements', async () => {
   const { counts } = await renderReport({ replaced: 2 })
   expect(counts['Значений заменено по категориям']).toBe('2')
-  expect(counts['Замен в тексте']).toBe('Нет данных')
-  expect(counts['Значений с заменами в тексте']).toBe('Нет данных')
+  expect(counts['Замены в свободном тексте']).toBe('Нет данных')
+  expect(counts['Значений с заменами в свободном тексте']).toBe('Нет данных')
 })
 
 it('keeps suspicious fields visible and handoff blocked after a text replacement', async () => {
@@ -49,6 +64,9 @@ it('keeps suspicious fields visible and handoff blocked after a text replacement
   expect(counts['Из них подозрительных']).toBe('1')
   expect(html).not.toContain('Эти поля остались как есть')
   expect(html).toContain('Выдача заблокирована')
+  expect(html).toContain('В XML могут остаться персональные данные')
+  expect(html).toContain('aria-describedby="handoff-risk"')
+  expect(html).toContain('Разрешить выдачу с предупреждениями')
   expect(html).toMatch(/btn-primary[^>]*>Перейти к проверке/)
   expect(html.match(/<button[^>]* disabled/g)).toHaveLength(4)
 })
@@ -71,7 +89,7 @@ it('prioritizes download for a clean report or explicit consent only', async () 
   const fields = { unresolved_suspicious: 1 }
   const clean = await renderReport({})
   const confirmed = await renderReport(fields, { forceHandoff: true })
-  expect(confirmed.html).toContain('Выдача подтверждена с риском')
+  expect(confirmed.html).toContain('Выдача разрешена с предупреждениями')
   for (const { html, action } of [clean, confirmed]) {
     expect(action).toBe('download')
     expect(html.match(/btn-primary/g)).toHaveLength(1)
