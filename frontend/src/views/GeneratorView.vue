@@ -264,6 +264,10 @@
       <span v-if="buildInfo?.node_count">{{ formatNodes(buildInfo.node_count) }}</span>
       <span v-if="xmlText">{{ lineCount }}</span>
       <span v-if="rightVisible">Стр. {{ cursor.lineNumber }}, ст. {{ cursor.column }}</span>
+      <DocTooltip v-if="draftSaved" tabindex="0"
+                  text="Черновик хранится только в этом браузере. Чтобы записать XML в «Мои документы», нажмите «Сохранить».">
+        Черновик сохранён
+      </DocTooltip>
       <span>{{ encoding }}</span>
     </footer>
   </div>
@@ -287,6 +291,7 @@ import GeneratorDataTab from '../components/generator/GeneratorDataTab.vue'
 import GeneratorHistoryTab from '../components/generator/GeneratorHistoryTab.vue'
 import { tools } from '../composables/generator/useGeneratorTabs'
 import GeneratorResultsTab from '../components/generator/GeneratorResultsTab.vue'
+import DocTooltip from '../components/DocTooltip.vue'
 import GeneratorCompareTab from '../components/generator/GeneratorCompareTab.vue'
 import GeneratorLibraryTab from '../components/generator/GeneratorLibraryTab.vue'
 import GeneratorActionFooter from '../components/generator/GeneratorActionFooter.vue'
@@ -299,7 +304,7 @@ const props = defineProps({ active: { type: Boolean, default: true } })
 
 const {
   generatorRef,
-  workspaceReady, draftWarning, onEditorViewState,
+  workspaceReady, draftWarning, draftSaved, onEditorViewState,
   activeId, documents, documentTabs, select, move, documentCommand, renameDocument,
   tree,
   xmlEditorRef,

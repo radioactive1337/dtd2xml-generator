@@ -108,6 +108,8 @@ onBeforeUnmount(clearTimers)
 
 .doc-tooltip-panel {
   position: fixed;
+  /* Measure the wrapped height before positioning the panel above its anchor. */
+  max-width: min(360px, 100vw - 16px);
   z-index: 300;
   padding: 8px 10px;
   font-size: 12px;

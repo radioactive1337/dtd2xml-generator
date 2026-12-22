@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { decodeDocumentDraft, useWorkspaceDrafts } from './workspaceDrafts'
 
 const schema = {
@@ -21,6 +21,57 @@ it('restores large drafts and the original record version while dropping removed
     xmlDirty: true, repeatOverrides: {}, llmAlias: '', removedConnection: true, wasFilling: true,
   })
   expect(decodeDocumentDraft({ xmlText: 2 }, schema)).toBeNull()
+})
+
+it('confirms only the active snapshot after commit and clears success on failure', async () => {
+  let tx
+  const store = {
+    put: vi.fn(),
+    get() {
+      const read = { result: { epoch: 'one', format: 1, order: [] } }
+      queueMicrotask(() => read.onsuccess())
+      return read
+    },
+  }
+  const db = { close: vi.fn(), transaction: () => (tx = { objectStore: () => store }) }
+  const open = { result: db }
+  vi.stubGlobal('indexedDB', { open: () => open })
+  const a = { id: 'a', draft: shallowRef({ xmlText: '<a/>' }) }
+  const b = { id: 'b', draft: shallowRef({ xmlText: '<b/>' }) }
+  const activeDocument = shallowRef(a)
+  const drafts = useWorkspaceDrafts('account', { documents: [a, b], activeId: ref('a'), activeDocument })
+  async function complete(promise, fail = false) {
+    await Promise.resolve()
+    await Promise.resolve()
+    if (fail) tx.onabort()
+    else tx.oncomplete()
+    await promise
+  }
+  try {
+    const restoring = drafts.restore()
+    open.onsuccess()
+    await complete(restoring)
+    const pending = drafts.flush()
+    await Promise.resolve()
+    expect(drafts.savedCurrent.value).toBe(false)
+    activeDocument.value = b
+    b.draft.value = { xmlText: '<edited/>' }
+    await complete(pending)
+    expect(drafts.savedCurrent.value).toBe(false)
+    activeDocument.value = a
+    expect(drafts.savedCurrent.value).toBe(true)
+    a.draft.value = { xmlText: '<changed/>' }
+    expect(drafts.savedCurrent.value).toBe(false)
+    await complete(drafts.flush())
+    expect(drafts.savedCurrent.value).toBe(true)
+    await complete(drafts.flush(), true)
+    expect(drafts.savedCurrent.value).toBe(false)
+    await complete(drafts.flush())
+    expect(drafts.savedCurrent.value).toBe(true)
+  } finally {
+    drafts.dispose()
+    vi.unstubAllGlobals()
+  }
 })
 
 it('reports unavailable local storage and leaves the workspace usable', async () => {

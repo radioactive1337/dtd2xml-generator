@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { newWorkspaceId } from '../../utils/workspaceId'
 
 const DATABASE = 'xml-generator-workspaces'
@@ -161,7 +161,13 @@ export function useWorkspaceDrafts(owner, workspace) {
   let saving = Promise.resolve()
   let metadataTimer
   const docWatches = new Map()
-  const written = new Map()
+  const written = shallowRef(new Map())
+  const savedCurrent = computed(() => {
+    const doc = workspace.activeDocument.value
+    // Each computed draft has a new identity after an edit, even during a pending write.
+    return !!doc && !warning.value && !!doc.draft.value.xmlText &&
+      written.value.get(doc.id) === doc.draft.value
+  })
 
   async function restore() {
     if (!owner) return
@@ -192,14 +198,14 @@ export function useWorkspaceDrafts(owner, workspace) {
       const order = workspace.documents.map(doc => doc.id)
       const activeId = workspace.activeId.value
       const snapshot = new Map(workspace.documents.map(doc => [doc.id, doc.draft.value]))
-      const saved = await writeWorkspace(connection, owner, epoch, order, activeId, snapshot, written)
+      const saved = await writeWorkspace(connection, owner, epoch, order, activeId, snapshot, written.value)
+      if (stopped) return
       if (!saved) {
         epoch = undefined
         warning.value = 'Черновики удалены при выходе в другом окне. Сохраните нужные документы в библиотеку.'
         return
       }
-      written.clear()
-      for (const [id, data] of snapshot) written.set(id, data)
+      written.value = snapshot
       if (warning.value.startsWith('Не удалось')) warning.value = ''
     }).catch(warnUnavailable)
     return saving
@@ -234,6 +240,7 @@ export function useWorkspaceDrafts(owner, workspace) {
 
   function stop() {
     stopped = true
+    written.value = new Map()
     watching?.()
     clearTimeout(metadataTimer)
     for (const entry of docWatches.values()) {
@@ -263,5 +270,5 @@ export function useWorkspaceDrafts(owner, workspace) {
     void saving.finally(() => connection?.close())
   }
 
-  return { warning, restore, start, flush, clear, dispose }
+  return { warning, savedCurrent, restore, start, flush, clear, dispose }
 }

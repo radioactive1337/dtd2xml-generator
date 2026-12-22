@@ -629,6 +629,7 @@ export function useGenerator(isActive) {
     },
     workspaceReady,
     draftWarning: drafts.warning,
+    draftSaved: drafts.savedCurrent,
     documentTabs,
     documentCommand,
     renameDocument,
