@@ -56,7 +56,9 @@
 
             <GeneratorDataTab
               v-show="activeTab === 'data'"
-              v-model:fill-strategy="fillStrategy"
+              :fill-strategy="fillStrategy"
+              :strategy-chosen="strategyChosen"
+              @update:fill-strategy="selectStrategy"
               v-model:llm-alias="llmAlias"
               :llm-aliases="llmAliases"
               :default-llm-alias="defaultLlmAlias"
@@ -327,6 +329,8 @@ const {
   repeatOverrides,
   repeatablePaths,
   fillStrategy,
+  strategyChosen,
+  selectStrategy,
   isHybridStrategy,
   dbAliases,
   llmAliases,

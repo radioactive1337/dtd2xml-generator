@@ -42,7 +42,8 @@ export function decodeDocumentDraft(data, schema, aliases) {
     autoValidateAfterFill: typeof data.autoValidateAfterFill === 'boolean' ? data.autoValidateAfterFill : undefined,
     preserveFilled: typeof data.preserveFilled === 'boolean' ? data.preserveFilled : undefined,
     activeTab: text(data.activeTab),
-    llmAlias: available(data.llmAlias, aliases?.llm) ? text(data.llmAlias) : '',
+    // An unset alias inherits the current default. A removed alias needs an explicit choice.
+    llmAlias: available(data.llmAlias, aliases?.llm) ? text(data.llmAlias) || undefined : '',
     mappingPresetName: text(data.mappingPresetName),
     selectedMappingPresetNames: strings(data.selectedMappingPresetNames),
     sqlMappings: sqlMappings.map(m => ({

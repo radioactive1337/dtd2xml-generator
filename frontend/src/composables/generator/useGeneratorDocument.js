@@ -140,7 +140,7 @@ function createDocument({ sharedSchema, connections, dtdCollapsed, addHistoryEnt
     if (!reset) return xml.onEditorClear()
 
     structureKey.value++
-    fillStrategy.value = 'ai'
+    tabs.selectStrategy('')
     mapping.llmAlias.value = connections.defaultLlmAlias.value || connections.llmAliases.value[0] || ''
     tabs.autoValidateAfterFill.value = true
     tabs.preserveFilled.value = true

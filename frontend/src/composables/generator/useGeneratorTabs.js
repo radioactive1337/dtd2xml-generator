@@ -60,16 +60,22 @@ export function useGeneratorTabs({
     }
   })
 
+  const strategyChosen = ref(false)
+  function selectStrategy(strategy) {
+    strategyChosen.value = !!strategy
+    fillStrategy.value = strategy || 'ai'
+  }
+
   const showDataBadge = computed(() => {
     if (hasMappingBlockers.value) return true
-    if (hasLlmBlocker.value) return true
+    if (strategyChosen.value && hasLlmBlocker.value) return true
     if (isHybridStrategy.value && !sqlMappings.value.length) return true
     return false
   })
 
   const dataTabBadgeLabel = computed(() => {
     if (hasMappingBlockers.value) return 'Ошибки в SQL-маппингах'
-    if (hasLlmBlocker.value) return 'Не выбрана модель ИИ'
+    if (strategyChosen.value && hasLlmBlocker.value) return 'Не выбрана модель ИИ'
     if (isHybridStrategy.value && !sqlMappings.value.length) return 'Нет SQL-маппингов для стратегии с БД'
     return ''
   })
@@ -111,6 +117,8 @@ export function useGeneratorTabs({
     activeTab,
     autoValidateAfterFill,
     preserveFilled,
+    strategyChosen,
+    selectStrategy,
     showDataBadge,
     dataTabBadgeLabel,
     resultsTabBadge,

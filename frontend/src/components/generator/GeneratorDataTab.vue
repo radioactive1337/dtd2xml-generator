@@ -2,7 +2,8 @@
   <div class="tab-pane">
     <div class="field">
       <label for="strategy">Стратегия заполнения</label>
-      <select id="strategy" :value="fillStrategy" @change="$emit('update:fillStrategy', $event.target.value)">
+      <select id="strategy" :value="!llmAliases.length && !strategyChosen && fillStrategy === 'ai' ? '' : fillStrategy" @change="$emit('update:fillStrategy', $event.target.value)">
+        <option v-if="!llmAliases.length" value="">По умолчанию (ИИ)</option>
         <option value="ai">ИИ</option>
         <option value="db_ai">БД + ИИ</option>
         <option value="git_ai">Git ИИ</option>
@@ -16,6 +17,7 @@
         id="llm" :value="llmAlias"
         @change="$emit('update:llmAlias', $event.target.value)"
       >
+        <option v-if="!llmAlias" value="" disabled>Выберите модель</option>
         <option v-for="alias in llmAliases" :key="alias" :value="alias">
           {{ alias }}{{ alias === defaultLlmAlias ? ' (по умолчанию)' : '' }}
         </option>
@@ -24,8 +26,10 @@
         Используется для заполнения и автосопоставления полей в мастере маппинга.
       </p>
     </div>
-    <p v-else-if="usesLlmStrategy && !llmAliases.length" class="llm-alias-hint llm-alias-hint--warn">
-      Модель ИИ не настроена. Её подключает администратор.
+    <p v-else-if="usesLlmStrategy && !llmAliases.length" class="llm-alias-hint"
+       :class="{ 'llm-alias-hint--warn': strategyChosen }">
+      <template v-if="strategyChosen">Заполнение недоступно. Модель ИИ не настроена. Её подключает администратор.</template>
+      <template v-else>Для заполнения нужна модель ИИ. Её подключает администратор.</template>
     </p>
 
     <div class="fill-options">
@@ -243,6 +247,7 @@ import { translateApiError } from '../../utils/apiErrors'
 import ShareDocumentDialog from './ShareDocumentDialog.vue'
 
 const props = defineProps({
+  strategyChosen: Boolean,
   fillStrategy: { type: String, default: 'ai' },
   llmAlias: { type: String, default: '' },
   llmAliases: { type: Array, default: () => [] },

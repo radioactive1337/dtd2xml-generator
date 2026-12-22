@@ -23,6 +23,13 @@ it('restores large drafts and the original record version while dropping removed
   expect(decodeDocumentDraft({ xmlText: 2 }, schema)).toBeNull()
 })
 
+it('allows a new model default for an unset alias but not for a removed connection', () => {
+  const restore = llmAlias => decodeDocumentDraft({ xmlText: '<a/>', llmAlias }, schema, { llm: ['demo'] })
+  expect(restore('').llmAlias).toBeUndefined()
+  expect(restore('demo').llmAlias).toBe('demo')
+  expect(restore('old')).toMatchObject({ llmAlias: '', removedConnection: true })
+})
+
 it('confirms only the active snapshot after commit and clears success on failure', async () => {
   let tx
   const store = {
