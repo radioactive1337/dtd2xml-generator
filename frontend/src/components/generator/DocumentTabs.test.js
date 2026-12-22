@@ -1,7 +1,17 @@
 import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { expect, it } from 'vitest'
-import DocumentTabs from './DocumentTabs.vue'
+import DocumentTabs, { isRepeatedMenuClick } from './DocumentTabs.vue'
+
+it('toggles only repeated clicks and keeps context menus and other triggers available', () => {
+  const list = { kind: 'list', id: 'a' }
+  const commands = { kind: 'commands', id: 'a' }
+  expect(isRepeatedMenuClick(null, 'list', 'a', 'click')).toBe(false)
+  expect(isRepeatedMenuClick(list, 'list', 'a', 'click')).toBe(true)
+  expect(isRepeatedMenuClick(list, 'commands', 'a', 'click')).toBe(false)
+  expect(isRepeatedMenuClick(commands, 'commands', 'b', 'click')).toBe(false)
+  expect(isRepeatedMenuClick(commands, 'commands', 'a', 'contextmenu')).toBe(false)
+})
 
 const tabs = [
   { id: 'a', label: 'Header', pinned: true },

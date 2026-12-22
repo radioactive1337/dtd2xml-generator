@@ -61,6 +61,12 @@
   </div>
 </template>
 
+<script>
+export function isRepeatedMenuClick(menu, kind, id, eventType) {
+  return eventType === 'click' && menu?.kind === kind && (kind === 'list' || menu.id === id)
+}
+</script>
+
 <script setup>
 import { computed, nextTick, onDeactivated, ref, watch } from 'vue'
 import { onClickOutside } from '@vueuse/core'
@@ -144,6 +150,7 @@ function onTabKeydown(event, id) {
 }
 
 async function showMenu(kind, id, event) {
+  if (isRepeatedMenuClick(menu.value, kind, id, event.type)) return closeMenu(true)
   menuTrigger = event.currentTarget.closest('button') || buttons.get(id)
   const bounds = event.currentTarget.getBoundingClientRect()
   const point = event.type === 'contextmenu' && event.clientX
@@ -231,7 +238,9 @@ function dropTab(event, id) {
   dragged = ''
 }
 
-onClickOutside(menuElement, () => closeMenu())
+onClickOutside(menuElement, () => closeMenu(), {
+  ignore: ['.document-tabs [aria-haspopup="menu"]'],
+})
 onDeactivated(() => closeMenu())
 </script>
 
