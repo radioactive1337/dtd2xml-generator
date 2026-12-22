@@ -24,6 +24,7 @@ const emit = defineEmits(['update:modelValue'])
 const { isDark } = useTheme()
 const container = ref(null)
 let monaco = null
+let ready
 let editor = null
 let diffEditor = null
 let originalModel = null
@@ -84,9 +85,11 @@ function build() {
   })
 }
 
-onMounted(async () => {
-  monaco = await loader.init()
-  build()
+onMounted(() => {
+  ready = loader.init().then(instance => {
+    monaco = instance
+    build()
+  })
 })
 
 onBeforeUnmount(() => {
@@ -127,7 +130,10 @@ watch(isDark, (dark) => {
   monaco?.editor.setTheme(dark ? 'vs-dark' : 'vs')
 })
 
-function goToLine(line) {
+async function goToLine(line) {
+  // Switching XML views mounts a fresh editor, which may still be loading.
+  await ready
+  if (disposed) return
   const target = editor || diffEditor?.getModifiedEditor()
   if (!target || !line || line < 1) return
   target.revealLineInCenter(line)

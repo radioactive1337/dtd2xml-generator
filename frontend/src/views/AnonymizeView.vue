@@ -16,13 +16,13 @@
               :aria-selected="activeTab === tab.id"
               @click="activeTab = tab.id"
             >
-              <span v-if="tab.num" class="step-num">{{ tab.num }}</span>
+              <span class="step-num">{{ tab.num }}</span>
               {{ tab.label }}
               <span v-if="tab.badge" class="step-badge" :class="tab.badgeTone">{{ tab.badge }}</span>
             </button>
           </div>
 
-          <div class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
+          <div v-show="activeTab !== 'rules'" class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
             <AnonymizeSettings v-show="activeTab === 'prepare'" :ctx="ctx" />
 
             <div v-show="activeTab === 'check'" class="check-tab">
@@ -63,8 +63,9 @@
               @go-to-line="goToResultLine"
               @open-queue="openQueue"
             />
-
-            <AnonymizeRulesPanel v-show="activeTab === 'rules'" :ctx="ctx" />
+          </div>
+          <div v-show="activeTab === 'rules'" id="anon-rules" class="tab-body" role="region" aria-labelledby="anon-tab-rules">
+            <AnonymizeRulesPanel :ctx="ctx" />
           </div>
 
           <div class="footer">
@@ -82,6 +83,19 @@
               {{ ctx.applying ? 'Анонимизация…' : 'Анонимизировать' }}
             </button>
           </div>
+
+          <button
+            id="anon-tab-rules"
+            type="button"
+            class="rules-toggle"
+            aria-controls="anon-rules"
+            :aria-expanded="activeTab === 'rules'"
+            @click="toggleRules"
+          >
+            <UiIcon name="file" />
+            Правила анонимизации
+            <span v-if="ctx.rules.userRules.length" class="step-badge">{{ ctx.rules.userRules.length }}</span>
+          </button>
         </div>
       </div>
 
@@ -142,7 +156,9 @@
 <script setup>
 defineOptions({ name: 'AnonymizeView' })
 
-import { computed, nextTick, ref, watch } from 'vue'
+import { nextTick, ref } from 'vue'
+import UiIcon from '../components/UiIcon.vue'
+import { useAnonymizeNavigation } from '../composables/useAnonymizeNavigation'
 import PaneSwitch from '../components/PaneSwitch.vue'
 import { useGeneratorLayout } from '../composables/generator/useGeneratorLayout'
 import AnonymizeMonaco from '../components/anonymize/AnonymizeMonaco.vue'
@@ -155,74 +171,12 @@ import { useAnonymize } from '../composables/useAnonymize'
 
 const ctx = useAnonymize()
 
-const activeTab = ref('prepare')
-const checkTab = ref('queue')
-const view = ref('source')
+const { tabs, activeTab, checkTab, view, toggleRules, run, openQueue } = useAnonymizeNavigation(ctx)
 const sourceEditor = ref(null)
 const resultEditor = ref(null)
 
 const { leftWidth, narrow, showXml, leftVisible, rightVisible, startHResize: startResize } =
   useGeneratorLayout('xml-anon-panel-width')
-
-const tabs = computed(() => {
-  const stats = ctx.analysis?.stats
-  return [
-    { id: 'prepare', num: 1, label: 'Подготовка' },
-    {
-      id: 'check',
-      num: 2,
-      label: 'Проверка',
-      badge: stats?.unclassified_suspicious || '',
-      badgeTone: 'warn',
-    },
-    {
-      id: 'result',
-      num: 3,
-      label: 'Результат',
-      badge: ctx.report ? ctx.report.replaced : '',
-      badgeTone: ctx.status.tone === 'warning' ? 'warn' : '',
-    },
-    { id: 'rules', num: 0, label: 'Правила', badge: ctx.rules.userRules.length || '' },
-  ]
-})
-
-// Once a document is loaded, jump to the review step.
-watch(
-  () => ctx.analysis,
-  (value, prev) => {
-    if (value && !prev && activeTab.value === 'prepare') {
-      checkTab.value = value.stats.unclassified ? 'queue' : 'findings'
-      activeTab.value = 'check'
-    }
-  },
-)
-
-watch(
-  () => ctx.hasSource,
-  (has) => {
-    if (!has) {
-      view.value = 'source'
-      activeTab.value = 'prepare'
-    }
-  },
-)
-
-watch(() => ctx.result, (value) => {
-  if (!value) view.value = 'source'
-})
-
-async function run() {
-  const ok = await ctx.apply()
-  if (ok) {
-    view.value = 'result'
-    activeTab.value = 'result'
-  }
-}
-
-function openQueue() {
-  checkTab.value = 'queue'
-  activeTab.value = 'check'
-}
 
 async function goToSourceLine(line) {
   showXml.value = true
@@ -275,8 +229,9 @@ async function goToResultLine(line) {
   flex-shrink: 0;
 }
 
-.step {
-  flex: 1;
+.step,
+.rules-toggle {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -289,11 +244,19 @@ async function goToResultLine(line) {
   border-bottom: 2px solid transparent;
 }
 
-.step:hover {
+.rules-toggle {
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+
+.step:hover,
+.rules-toggle:hover {
+  background: var(--surface-hover);
   color: var(--text);
 }
 
-.step.active {
+.step.active,
+.rules-toggle[aria-expanded="true"] {
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
@@ -474,7 +437,7 @@ async function goToResultLine(line) {
 }
 
 @container (max-width: 470px) {
-  .steps { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .step { gap: 4px; padding-inline: 3px; }
   .subtabs, .footer { flex-wrap: wrap; }
   .tab-body { padding: 10px; }
 }
