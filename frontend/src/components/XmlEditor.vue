@@ -6,10 +6,11 @@
         <button title="Импорт XML из файла" aria-label="Импорт" @click="triggerImport">
           <UiIcon name="import" /><span>Импорт</span>
         </button>
+        <span class="command-divider" aria-hidden="true"></span>
         <div ref="formatMenuRef" class="format-split">
           <button :disabled="readOnly || !modelValue" :title="modelValue ? 'Форматировать (Alt+Shift+F)' : 'Добавьте XML'"
                   aria-label="Форматировать" @click="formatDocument">
-            <b aria-hidden="true">{ }</b><span>Формат<span class="long-label">ировать</span></span>
+            <UiIcon name="format" /><span>Формат<span class="long-label">ировать</span></span>
           </button>
           <button class="arrow" :disabled="readOnly || !modelValue" :aria-expanded="formatMenuOpen"
                   aria-label="Другие виды форматирования" @click="toggleFormatMenu"><UiIcon name="down" /></button>
@@ -17,6 +18,7 @@
             <button @click="formatIndentAttributes">Атрибуты с новой строки</button>
           </div>
         </div>
+        <span class="command-divider" aria-hidden="true"></span>
         <div ref="saveRef" class="format-split">
           <button :disabled="!canSave" :title="canSave ? 'Сохранить в библиотеку (Ctrl+S)' : 'Добавьте XML или дождитесь сохранения'"
                   aria-label="Сохранить" @click="save(false)">
@@ -31,6 +33,7 @@
         <button :disabled="!modelValue" :title="modelValue ? 'Экспорт XML' : 'Добавьте XML'" aria-label="Экспорт" @click="downloadXml">
           <UiIcon name="export" /><span>Экспорт</span>
         </button>
+        <span class="command-divider" aria-hidden="true"></span>
         <div ref="moreRef" class="more-dropdown">
           <button :aria-expanded="moreOpen" aria-label="Ещё" title="Ещё" @click="toggleMoreMenu">
             <UiIcon name="more" /><span>Ещё</span>
@@ -794,9 +797,15 @@ defineExpose({ save, goToPosition, getValue, setValue, pushUndoStop, clearUnique
 }
 .editor-header button:hover:enabled, .editor-header button[aria-expanded=true] { background: var(--border); }
 .editor-header .arrow { padding: 5px 2px; }
-.editor-header b { font: 600 13px var(--font-mono); }
+.editor-header svg { flex: none; }
 .editor-actions { gap: 2px; padding: 4px; }
 .format-split, .more-dropdown { position: relative; }
+.command-divider {
+  flex: 0 0 1px;
+  height: 16px;
+  margin-inline: 5px;
+  background: var(--border);
+}
 .more-dropdown-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -836,9 +845,10 @@ kbd { border: 1px solid var(--border); padding: 1px 4px; font: 12px var(--font-m
 @container (max-width: 760px) {
   .long-label { display: none; }
   .editor-header button { padding-inline: 5px; }
-  .editor-actions > button svg, .format-split > button:first-child :is(b, svg) { display: none; }
+  .editor-actions > button svg, .format-split > button:first-child svg { display: none; }
 }
 @container (max-width: 460px) {
+  .command-divider { display: none; }
   .editor-actions { width: 100%; justify-content: space-between; }
   .editor-actions button:not(.more-dropdown-menu button) { padding-inline: 3px; font-size: 12px; }
   .more-dropdown > button span { display: none; }

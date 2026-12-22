@@ -9,6 +9,7 @@ defineProps({ name: String })
 const paths = {
   user: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
   import: 'M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6',
+  format: 'M9 3Q6 3 6 6v3q0 3-3 3 3 0 3 3v3q0 3 3 3M15 3q3 0 3 3v3q0 3 3 3-3 0-3 3v3q0 3-3 3',
   export: 'M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5',
   save: 'M4 3h12l5 5v13H3V3h1M8 3v6h8V3M7 21v-8h10v8',
   panel: 'M3 4h18v16H3zM10 4v16',
