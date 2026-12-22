@@ -7,7 +7,7 @@
   --surface2: #323235;
   --border: #414145;
   --text: #e2e2e2;
-  --text-muted: #b6b6bd;
+  --text-muted: #c2c2ca;
   --accent: #75beff;
   --primary: #2563eb;
   --accent-hover: #1d4ed8;
@@ -25,13 +25,17 @@
   --surface2: #ffffff;
   --border: #d3d5d9;
   --text: #232529;
-  --text-muted: #555c66;
+  --text-muted: #4b525c;
   --accent: #1958bb;
   --success: #117445;
   --warning: #915000;
   --danger: #b4232a;
   --llm-accent: #6736bc;
   color-scheme: light;
+}
+
+:root, [data-theme] {
+  --surface-hover: color-mix(in srgb, var(--border) 40%, var(--surface));
 }
 
 * {
@@ -91,6 +95,11 @@ input, select, textarea {
   font-family: inherit;
   font-size: 14px;
   width: 100%;
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 input:focus, select:focus, textarea:focus {
@@ -214,7 +223,7 @@ h2, h3 { font-size: 16px; }
   outline-offset: -2px;
 }
 
-.document-tab .tab-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.document-tab .tab-title { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; }
 .tab-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tab-icon, .tab-tool { flex: none; line-height: 1; }
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {

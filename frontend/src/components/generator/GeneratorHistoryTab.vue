@@ -82,7 +82,7 @@ function formatTimestamp(ts) {
 
 .history-title {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -93,7 +93,7 @@ function formatTimestamp(ts) {
   padding: 0;
   border: none;
   background: none;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   cursor: pointer;
   text-decoration: underline;
@@ -150,7 +150,8 @@ function formatTimestamp(ts) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
@@ -167,7 +168,7 @@ function formatTimestamp(ts) {
 
 .btn-sm {
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .btn-icon {
@@ -176,10 +177,13 @@ function formatTimestamp(ts) {
   line-height: 1;
 }
 
+.history-item-main small,
 .history-hint {
-  margin: 8px 0 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--text-muted);
 }
+
+.history-hint { margin: 8px 0 0; }
 </style>
 

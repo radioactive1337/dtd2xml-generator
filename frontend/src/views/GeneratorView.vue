@@ -505,7 +505,7 @@ onBeforeUnmount(removeShortcut)
 }
 .status-bar .spacer { flex: 1; }
 .status-bar button { background: transparent; padding: 1px 2px; color: inherit; font: inherit; }
-.status-bar button:hover { background: var(--border); }
+.status-bar button:enabled:hover { background: var(--surface-hover); }
 .status-bar .valid { color: var(--success); }
 .status-bar .invalid { color: var(--danger); }
 .generator {

@@ -58,7 +58,7 @@ button {
   border-radius: 0;
   border-bottom: 2px solid transparent;
 }
-button:hover { background: var(--border); }
+button:hover { background: var(--surface-hover); }
 button[aria-selected=true] { color: var(--text); background: var(--bg); border-color: var(--accent); }
 .number { color: var(--text-muted); font: 12px var(--font-mono); }
 [aria-selected=true] .number { color: var(--accent); }

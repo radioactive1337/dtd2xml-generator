@@ -180,7 +180,7 @@ async function onFile(event) {
 
 .btn-sm {
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .btn-danger-tint {
@@ -191,7 +191,7 @@ async function onFile(event) {
 .hint {
   display: block;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--text-muted);
 }
