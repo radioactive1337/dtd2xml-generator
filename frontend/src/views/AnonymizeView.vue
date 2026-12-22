@@ -22,7 +22,7 @@
             </button>
           </div>
 
-          <div v-show="activeTab !== 'rules'" class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
+          <div v-show="activeTab !== 'rules'" ref="panel" class="tab-body" role="tabpanel" :aria-labelledby="`anon-tab-${activeTab}`">
             <AnonymizeSettings v-show="activeTab === 'prepare'" :ctx="ctx" />
 
             <div v-show="activeTab === 'check'" class="check-tab">
@@ -38,6 +38,7 @@
                 </button>
                 <button
                   type="button"
+                  ref="queueTab"
                   class="subtab"
                   :class="{ active: checkTab === 'queue' }"
                   @click="checkTab = 'queue'"
@@ -61,7 +62,7 @@
               v-show="activeTab === 'result'"
               :ctx="ctx"
               @go-to-line="goToResultLine"
-              @open-queue="openQueue"
+              @open-queue="reviewQueue"
             />
           </div>
           <div v-show="activeTab === 'rules'" id="anon-rules" class="tab-body" role="region" aria-labelledby="anon-tab-rules">
@@ -70,17 +71,18 @@
 
           <div class="footer">
             <p v-if="ctx.analyzing" class="footer-hint">Анализ…</p>
-            <p v-else-if="ctx.analysis && ctx.analysis.stats.unclassified_suspicious" class="footer-hint warn">
+            <p v-else-if="!showingReport && ctx.analysis?.stats.unclassified_suspicious" class="footer-hint warn">
               Подозрительных неклассифицированных полей: {{ ctx.analysis.stats.unclassified_suspicious }}
             </p>
             <button
               type="button"
-              class="btn-primary run"
+              class="run"
+              :class="secondaryRun ? 'btn-secondary' : 'btn-primary'"
               :disabled="!ctx.hasSource || ctx.applying || ctx.analyzing"
               :title="!ctx.hasSource ? 'Добавьте исходный XML' : ctx.analyzing ? 'Дождитесь анализа' : ''"
               @click="run"
             >
-              {{ ctx.applying ? 'Анонимизация…' : 'Анонимизировать' }}
+              {{ ctx.applying ? 'Анонимизация…' : ctx.report ? 'Повторить обработку' : 'Анонимизировать' }}
             </button>
           </div>
 
@@ -127,8 +129,9 @@
               {{ ctx.showOriginal ? 'Скрыть оригинал' : 'Сравнить с оригиналом' }}
             </button>
           </template>
-          <span v-if="ctx.result" class="badge" :class="`tone-${ctx.status.tone}`">{{ ctx.status.label }}</span>
-          <span v-if="ctx.resultStale" class="badge tone-muted">устарел</span>
+          <span v-if="ctx.result && (!showingReport || !leftVisible)" class="badge" :class="ctx.resultStale ? 'tone-muted' : 'tone-' + ctx.status.tone">
+            {{ ctx.resultStale ? 'Результат устарел' : ctx.status.label }}
+          </span>
         </div>
 
         <div class="editor-wrap">
@@ -156,7 +159,8 @@
 <script setup>
 defineOptions({ name: 'AnonymizeView' })
 
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { primaryReportAction } from '../utils/anonymize'
 import UiIcon from '../components/UiIcon.vue'
 import { useAnonymizeNavigation } from '../composables/useAnonymizeNavigation'
 import PaneSwitch from '../components/PaneSwitch.vue'
@@ -172,6 +176,22 @@ import { useAnonymize } from '../composables/useAnonymize'
 const ctx = useAnonymize()
 
 const { tabs, activeTab, checkTab, view, toggleRules, run, openQueue } = useAnonymizeNavigation(ctx)
+const panel = ref(null)
+const queueTab = ref(null)
+const showingReport = computed(() => activeTab.value === 'result' && !!ctx.report)
+const secondaryRun = computed(() => showingReport.value && primaryReportAction(ctx) !== 'run')
+
+watch([activeTab, () => ctx.report], () => {
+  if (showingReport.value) panel.value.scrollTop = 0
+}, { flush: 'post' })
+
+async function reviewQueue() {
+  openQueue()
+  await nextTick()
+  panel.value.scrollTop = 0
+  queueTab.value.focus()
+}
+
 const sourceEditor = ref(null)
 const resultEditor = ref(null)
 

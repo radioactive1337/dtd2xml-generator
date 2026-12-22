@@ -227,6 +227,12 @@ export function isHandoffBlocked(report, force) {
   return reportStatus(report).id === 'needs_review'
 }
 
+export function primaryReportAction(ctx) {
+  if (!ctx.report || ctx.resultStale || ctx.applying) return 'run'
+  if (!ctx.handoffBlocked) return 'download'
+  return ctx.report.unresolved_suspicious > 0 ? 'review' : 'run'
+}
+
 export function leakCount(report) {
   return report?.leak_check?.items?.length || 0
 }

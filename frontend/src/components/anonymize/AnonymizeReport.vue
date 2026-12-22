@@ -6,11 +6,27 @@
     </p>
 
     <template v-else>
-      <div class="status" :class="`tone-${ctx.status.tone}`">
-        <strong>{{ ctx.status.label }}</strong>
-        <span v-if="ctx.resultStale" class="stale">
-          Настройки или решения изменились после запуска — запустите анонимизацию заново.
-        </span>
+      <div class="status" :class="ctx.resultStale ? 'tone-warning' : 'tone-' + ctx.status.tone" role="status">
+        <template v-if="ctx.resultStale">
+          <strong>{{ ctx.applying ? 'Анонимизация…' : 'Результат устарел' }}</strong>
+          <span>Выдача недоступна до завершения повторной обработки.</span>
+        </template>
+        <template v-else-if="ctx.status.id === 'needs_review'">
+          <strong>{{ ctx.forceHandoff ? 'Выдача подтверждена с риском' : 'Выдача заблокирована' }}</strong>
+          <ul class="plain">
+            <li v-for="reason in reasons" :key="reason">{{ reason }}</li>
+          </ul>
+          <button
+            v-if="report.unresolved_suspicious"
+            type="button"
+            :class="primaryAction === 'review' ? 'btn-primary' : 'btn-secondary'"
+            @click="$emit('open-queue')"
+          >Перейти к проверке</button>
+        </template>
+        <template v-else>
+          <strong>Результат доступен для выдачи</strong>
+          <span>Перед использованием проверьте свободный текст и нестандартные поля вручную.</span>
+        </template>
       </div>
 
       <section class="block">
@@ -22,45 +38,24 @@
           <dd>{{ report.sweep?.replacements ?? 'Нет данных' }}</dd>
           <dt>Значений с заменами в тексте</dt>
           <dd>{{ report.sweep?.values_changed ?? 'Нет данных' }}</dd>
-        </dl>
-        <p class="hint">В одном значении может быть несколько текстовых замен.</p>
-        <ul v-if="report.by_category?.length || report.comments_removed" class="plain">
-          <li v-for="row in report.by_category" :key="row.category">
-            {{ row.label }} — {{ row.count }}
-          </li>
-          <li v-if="report.comments_removed">Удалено комментариев/инструкций: {{ report.comments_removed }}</li>
-        </ul>
-        <p class="hint">
-          Режим согласованности:
-          {{ consistencyLabel }}.
-          <template v-if="report.llm?.used">
-            ИИ ({{ report.llm.alias }}) нашёл фрагментов: {{ report.llm.entities_found }}.
-          </template>
-        </p>
-      </section>
 
-      <section class="block">
-        <dl class="counts">
           <dt>Полей без категории</dt>
           <dd>{{ report.unclassified.length }}</dd>
           <dt>Из них подозрительных</dt>
           <dd :class="{ 'warn-text': report.unresolved_suspicious }">{{ report.unresolved_suspicious }}</dd>
         </dl>
-        <template v-if="report.unresolved_suspicious || report.unclassified.length">
-          <p class="hint">Даже без категории в поле могли измениться отдельные фрагменты текста. Проверьте результат.</p>
-          <button type="button" class="btn-secondary btn-sm" @click="$emit('open-queue')">Перейти к проверке</button>
-        </template>
+        <p v-if="report.unclassified.length" class="hint">Даже без категории в поле могли измениться отдельные фрагменты текста. Проверьте результат.</p>
       </section>
 
-      <section class="block" :class="{ bad: !report.leak_check.ok }">
+      <section class="block" :class="{ bad: hasLeaks }">
         <h4>
           Контроль утечек:
-          <span :class="report.leak_check.ok ? 'ok-text' : 'warn-text'">
-            {{ report.leak_check.ok ? 'совпадений с известными исходными данными не найдено' : `найдено ${report.leak_check.items.length}` }}
+          <span :class="!hasLeaks ? 'ok-text' : 'warn-text'">
+            {{ !hasLeaks ? 'совпадений с известными исходными данными не найдено' : leakCount(report) ? `найдено ${leakCount(report)}` : 'проверка не пройдена' }}
           </span>
         </h4>
-        <ul v-if="!report.leak_check.ok" class="plain">
-          <li v-for="(item, i) in report.leak_check.items" :key="i">
+        <ul v-if="hasLeaks" class="plain">
+          <li v-for="(item, i) in report.leak_check?.items" :key="i">
             <code>{{ item.path }}@{{ item.attr === '#text' ? 'текст' : item.attr }}</code>
             <button v-if="item.line" type="button" class="line-link" @click="$emit('go-to-line', item.line)">
               стр. {{ item.line }}
@@ -98,19 +93,29 @@
         </ul>
       </section>
 
+      <details class="details">
+        <summary>Подробности замен и настройки</summary>
+        <p class="hint">В одном значении может быть несколько текстовых замен.</p>
+        <ul v-if="report.by_category?.length || report.comments_removed" class="plain">
+          <li v-for="row in report.by_category" :key="row.category">
+            {{ row.label }} — {{ row.count }}
+          </li>
+          <li v-if="report.comments_removed">Удалено комментариев/инструкций: {{ report.comments_removed }}</li>
+        </ul>
+        <p class="hint">
+          Режим согласованности:
+          {{ consistencyLabel }}.
+          <template v-if="report.llm?.used">
+            ИИ ({{ report.llm.alias }}) нашёл фрагментов: {{ report.llm.entities_found }}.
+          </template>
+        </p>
+      </details>
+
       <ul v-if="report.warnings.length" class="plain warnings">
         <li v-for="(w, i) in report.warnings" :key="i">{{ w }}</li>
       </ul>
 
       <div v-if="ctx.status.id === 'needs_review' && !ctx.resultStale" class="strict">
-        <strong>{{ ctx.forceHandoff ? 'Выдача подтверждена' : 'Выдача заблокирована' }}</strong>
-        <ul class="plain">
-          <li v-if="report.unresolved_suspicious">Подозрительные поля — {{ report.unresolved_suspicious }}</li>
-          <li v-if="!report.leak_check.ok">Найдены исходные данные в результате</li>
-          <li v-if="report.unchanged">Не удалось заменить значений — {{ report.unchanged }}</li>
-          <li v-if="report.unresolved_free_text">Свободный текст требует проверки. Полей — {{ report.unresolved_free_text }}</li>
-          <li v-if="report.llm?.incomplete">ИИ не смог проверить весь свободный текст</li>
-        </ul>
         <label class="check">
           <input v-model="ctx.forceHandoff" type="checkbox" />
           <span>Всё равно выдать результат (я понимаю риск)</span>
@@ -118,9 +123,14 @@
       </div>
 
       <section class="block actions">
-        <h4>Результат</h4>
         <div class="btns">
-          <button type="button" class="btn-primary btn-sm" :disabled="ctx.handoffBlocked" @click="ctx.downloadResult()">
+          <button
+            type="button"
+            class="btn-sm"
+            :class="primaryAction === 'download' ? 'btn-primary' : 'btn-secondary'"
+            :disabled="ctx.handoffBlocked"
+            @click="ctx.downloadResult()"
+          >
             Скачать .xml
           </button>
           <button type="button" class="btn-secondary btn-sm" :disabled="ctx.handoffBlocked" @click="ctx.copyResult()">
@@ -134,10 +144,6 @@
           </button>
         </div>
         <p v-if="ctx.actionMessage" class="hint ok-text">{{ ctx.actionMessage }}</p>
-        <p class="review">
-          Автоматическая анонимизация не гарантирует полноты: просмотрите результат перед использованием в
-          тестовой среде — в первую очередь свободный текст и нестандартные поля.
-        </p>
       </section>
     </template>
   </div>
@@ -145,12 +151,26 @@
 
 <script setup>
 import { computed } from 'vue'
-import { CONSISTENCY_MODES } from '../../utils/anonymize'
+import { CONSISTENCY_MODES, leakCount, primaryReportAction } from '../../utils/anonymize'
 
 const props = defineProps({ ctx: { type: Object, required: true } })
 defineEmits(['go-to-line', 'open-queue'])
 
 const report = computed(() => props.ctx.report)
+const primaryAction = computed(() => primaryReportAction(props.ctx))
+const hasLeaks = computed(() => report.value.leak_check?.ok === false || leakCount(report.value) > 0)
+const reasons = computed(() => {
+  const r = report.value
+  const messages = []
+  if (r.unresolved_suspicious) {
+    messages.push(`Подозрительных полей без решения — ${r.unresolved_suspicious}. Укажите для них категории или отметьте «Не ПДн».`)
+  }
+  if (hasLeaks.value) messages.push('В результате найдены исходные данные. Проверьте совпадения и правила замены.')
+  if (r.unchanged) messages.push(`Не удалось заменить значений — ${r.unchanged}. Проверьте назначенные категории.`)
+  if (r.unresolved_free_text) messages.push(`Проверьте свободный текст вручную. Полей — ${r.unresolved_free_text}.`)
+  if (r.llm?.incomplete) messages.push('ИИ не смог проверить весь свободный текст. Проверьте его вручную или повторите обработку.')
+  return messages.length ? messages : ['Сервер запросил проверку. Сверьте результат с оригиналом.']
+})
 const consistencyLabel = computed(
   () => CONSISTENCY_MODES.find((m) => m.id === report.value?.consistency)?.label || '',
 )
@@ -198,7 +218,12 @@ function openSave() {
   color: var(--warning);
 }
 
-.stale {
+.status button {
+  margin-top: 6px;
+}
+
+.status .plain,
+.status span {
   font-size: 12px;
   color: var(--text);
 }
@@ -277,9 +302,6 @@ h4 {
   line-height: 1.45;
 }
 
-.strict p {
-  margin: 0 0 8px;
-}
 
 .check {
   display: flex;
@@ -310,24 +332,18 @@ h4 {
   font-size: 12px;
 }
 
-.save {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
+.details {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-.review {
-  margin: 0;
-  padding: 8px 10px;
-  font-size: 12px;
-  line-height: 1.45;
-  border-radius: var(--radius);
-  background: var(--surface2);
-  color: var(--text-muted);
+.details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.details[open] summary {
+  margin-bottom: 6px;
 }
 
 .line-link {
