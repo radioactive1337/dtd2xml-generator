@@ -18,11 +18,12 @@ import {
   shareDocument,
   syncSharedLibrary,
 } from '../api/xmlLibrary'
+import { referencesMissing } from '../utils/referenceLibrary'
 import { documentDialogs } from './documentDialogs'
 import { REFERENCE_LIBRARY_MISSING, translateApiError } from '../utils/apiErrors'
 
 export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, current = () => true } = {}) {
-  const activeScope = ref('shared')
+  const selectedScope = ref(null)
   const sharedCategories = ref([])
   const sharedDocuments = ref([])
   const personalDocuments = ref([])
@@ -34,10 +35,14 @@ export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, curre
   const sharedError = ref('')
   const personalError = ref('')
   const sharedLoading = ref(false)
-  const referencesMissing = computed(() => syncStatus.value?.enabled === false || syncStatus.value?.configured === false)
+  // A click on the already selected tab is also an explicit choice during loading.
+  const activeScope = computed({
+    get: () => selectedScope.value ?? (referencesMissing(syncStatus.value) ? 'personal' : 'shared'),
+    set: scope => { selectedScope.value = scope },
+  })
   const compareBlock = computed(() => {
     if (sharedLoading.value && !syncStatus.value) return 'Проверяем доступность эталонов…'
-    return referencesMissing.value ? REFERENCE_LIBRARY_MISSING : ''
+    return referencesMissing(syncStatus.value) ? REFERENCE_LIBRARY_MISSING : ''
   })
   const personalLoading = ref(false)
   const loading = computed(() => activeScope.value === 'shared' ? sharedLoading.value : personalLoading.value)
@@ -347,7 +352,6 @@ export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, curre
     syncing,
     gitPushing,
     syncStatus,
-    referencesMissing,
     compareBlock,
     libraryError,
     personalError,

@@ -57,8 +57,8 @@
     <p v-if="openingDocuments" role="status">Открываем XML…</p>
 
     <div v-if="activeScope === 'shared'" class="library-pane">
-      <p v-if="!loading && !libraryError && !syncStatus?.enabled" class="library-hint">
-        Эталонная библиотека не настроена. Её подключает администратор. Личные XML доступны в разделе «Мои документы».
+      <p v-if="!loading && !libraryError && referencesMissing(syncStatus)" class="library-hint">
+        {{ REFERENCE_LIBRARY_MISSING }}. Личные XML доступны в разделе «Мои документы».
       </p>
       <div v-if="!loading && syncStatus?.enabled" class="shared-toolbar">
         <button
@@ -75,7 +75,7 @@
           <span v-if="syncStatus.commit_sha" class="sync-sha">{{ syncStatus.commit_sha }}</span>
         </span>
       </div>
-      <p v-if="!loading && !libraryError && syncStatus?.enabled && !sharedCategories.length" class="library-hint">
+      <p v-if="!loading && !libraryError && syncStatus?.enabled && syncStatus.configured && !sharedCategories.length" class="library-hint">
         Каталог эталонов пуст.<template v-if="canSyncFromGit"> Нажмите «Обновить из Git» для загрузки.</template>
       </p>
 
@@ -292,6 +292,8 @@
 </template>
 
 <script setup>
+import { referencesMissing } from '../../utils/referenceLibrary'
+import { REFERENCE_LIBRARY_MISSING } from '../../utils/apiErrors'
 import { ref, computed, watch } from 'vue'
 
 const props = defineProps({

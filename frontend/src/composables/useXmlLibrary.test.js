@@ -5,6 +5,30 @@ import { useXmlLibrary } from './useXmlLibrary'
 vi.mock('../api/xmlLibrary')
 afterEach(() => vi.resetAllMocks())
 
+it.each([
+  [false, null, 'personal'],
+  [false, 'shared', 'shared'],
+  [true, null, 'shared'],
+  [true, 'personal', 'personal'],
+])('resolves the library scope after loading (configured=%s, choice=%s)', async (configured, choice, expected) => {
+  const library = useXmlLibrary()
+  let finish
+  api.getSharedStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  api.listSharedCategories.mockResolvedValue([])
+  const pending = library.refreshSharedCategories()
+  expect(library.activeScope.value).toBe('shared')
+  expect(library.loading.value).toBe(true)
+  if (choice) library.activeScope.value = choice
+  finish({ enabled: configured, configured, git_auth_required: true, git_configured: false })
+  await pending
+  expect(library.activeScope.value).toBe(expected)
+  if (choice) {
+    api.getSharedStatus.mockResolvedValue({ enabled: configured, configured })
+    await library.refreshSharedCategories()
+    expect(library.activeScope.value).toBe(choice)
+  }
+})
+
 it('blocks comparison only while checking or when references are confirmed missing', async () => {
   const library = useXmlLibrary()
   for (const status of [{ enabled: false }, { enabled: true, configured: false }]) {
