@@ -103,6 +103,7 @@
               v-show="activeTab === 'compare'"
               :report="compareReport"
               :compare-error="compareError"
+              :compare-block="compareBlock"
               :has-unique-paths="hasUniquePaths"
               :ai-available="llmAliases.length > 0"
               :ai-explanation="aiExplanation"
@@ -145,6 +146,7 @@
           <GeneratorActionFooter
             :active-tab="activeTab"
             :comparing="comparing"
+            :compare-block="compareBlock"
             :build-info="buildInfo"
             :filled="source === 'filled'"
             :fill-warnings="fillWarnings"
@@ -425,6 +427,7 @@ const {
   validate,
   compareReport,
   comparing,
+  compareBlock,
   compareError,
   uniqueRanges,
   hasUniquePaths,

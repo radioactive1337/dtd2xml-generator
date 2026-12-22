@@ -19,7 +19,7 @@ import {
   syncSharedLibrary,
 } from '../api/xmlLibrary'
 import { documentDialogs } from './documentDialogs'
-import { translateApiError } from '../utils/apiErrors'
+import { REFERENCE_LIBRARY_MISSING, translateApiError } from '../utils/apiErrors'
 
 export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, current = () => true } = {}) {
   const activeScope = ref('shared')
@@ -34,6 +34,11 @@ export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, curre
   const sharedError = ref('')
   const personalError = ref('')
   const sharedLoading = ref(false)
+  const referencesMissing = computed(() => syncStatus.value?.enabled === false || syncStatus.value?.configured === false)
+  const compareBlock = computed(() => {
+    if (sharedLoading.value && !syncStatus.value) return 'Проверяем доступность эталонов…'
+    return referencesMissing.value ? REFERENCE_LIBRARY_MISSING : ''
+  })
   const personalLoading = ref(false)
   const loading = computed(() => activeScope.value === 'shared' ? sharedLoading.value : personalLoading.value)
   const libraryError = computed(() => activeScope.value === 'shared' ? sharedError.value : personalError.value)
@@ -342,6 +347,8 @@ export function useXmlLibrary({ onLoadDocument, beginOpen, selectPersonal, curre
     syncing,
     gitPushing,
     syncStatus,
+    referencesMissing,
+    compareBlock,
     libraryError,
     personalError,
     loading,

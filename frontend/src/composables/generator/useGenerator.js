@@ -623,6 +623,10 @@ export function useGenerator(isActive) {
     ...connections,
     ...selected,
     ...workspace,
+    compareBlock: xmlLibrary.compareBlock,
+    runCompare() {
+      if (!xmlLibrary.compareBlock.value) return activeDocument.value?.runCompare()
+    },
     workspaceReady,
     draftWarning: drafts.warning,
     documentTabs,

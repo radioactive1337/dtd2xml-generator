@@ -1,8 +1,10 @@
 <template>
   <div v-if="showFooter" class="left-sticky-footer">
     <div v-if="activeTab === 'compare'" class="action-stack">
-      <button class="btn-primary action-primary" :disabled="!xmlText.trim() || comparing"
-              :title="!xmlText.trim() ? 'Добавьте XML для сравнения' : ''" @click="$emit('compare')">
+      <p v-if="compareBlock" id="compare-block" role="status">{{ compareBlock }}</p>
+      <button class="btn-primary action-primary" :disabled="!xmlText.trim() || comparing || !!compareBlock"
+              :aria-describedby="compareBlock ? 'compare-block' : undefined"
+              :title="compareBlock || (!xmlText.trim() ? 'Добавьте XML для сравнения' : '')" @click="$emit('compare')">
         {{ comparing ? 'Сравниваем…' : 'Сравнить с эталонами' }}
       </button>
     </div>
@@ -67,6 +69,7 @@ import { computed } from 'vue'
 
 const props = defineProps({
   comparing: Boolean,
+  compareBlock: String,
   hasSchema: Boolean,
   buildInfo: Object,
   filled: Boolean,

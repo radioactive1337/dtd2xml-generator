@@ -1,6 +1,6 @@
 <template>
   <div class="tab-pane">
-    <p v-if="compareError" class="error-msg">{{ compareError }}</p>
+    <p v-if="compareError && compareError !== compareBlock" class="error-msg">{{ compareError }}</p>
 
     <template v-if="report">
       <div v-if="!report.has_references" class="results-status results-status--warn" role="status">
@@ -150,7 +150,7 @@
       </template>
     </template>
 
-    <p v-else-if="!compareError" class="compare-placeholder">
+    <p v-else-if="!compareError && !compareBlock" class="compare-placeholder">
       Сравните структуру XML и значения атрибутов с эталонами для того же корневого элемента.
     </p>
   </div>
@@ -161,6 +161,7 @@ import { computed, reactive, watch } from 'vue'
 
 const props = defineProps({
   report: { type: Object, default: null },
+  compareBlock: String,
   compareError: { type: String, default: '' },
   hasUniquePaths: { type: Boolean, default: false },
   aiAvailable: { type: Boolean, default: true },

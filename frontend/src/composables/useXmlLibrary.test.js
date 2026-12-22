@@ -5,6 +5,24 @@ import { useXmlLibrary } from './useXmlLibrary'
 vi.mock('../api/xmlLibrary')
 afterEach(() => vi.resetAllMocks())
 
+it('blocks comparison only while checking or when references are confirmed missing', async () => {
+  const library = useXmlLibrary()
+  for (const status of [{ enabled: false }, { enabled: true, configured: false }]) {
+    api.getSharedStatus.mockResolvedValue(status)
+    await library.refreshSharedCategories()
+    expect(library.compareBlock.value).toContain('не настроена')
+  }
+  api.getSharedStatus.mockRejectedValue(new Error('offline'))
+  await library.refreshSharedCategories()
+  expect(library.compareBlock.value).toBe('')
+  api.getSharedStatus.mockResolvedValue({ enabled: true, configured: true, git_auth_required: true, git_configured: false })
+  api.listSharedCategories.mockResolvedValue([])
+  const pending = library.refreshSharedCategories()
+  expect(library.compareBlock.value).toContain('Проверяем')
+  await pending
+  expect(library.compareBlock.value).toBe('')
+})
+
 it('keeps reference errors independent of personal documents', async () => {
   const library = useXmlLibrary()
   api.getSharedStatus.mockRejectedValue(new Error('offline'))
